@@ -1,0 +1,142 @@
+/* src/pages/Admin/AI/TaskMonitor/TaskMonitor.module.css */
+
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.loadingSpinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(255, 255, 255, 0.1);
+  border-top-color: #4f9cf9;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin: 3rem auto;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.header {
+  margin-bottom: 2rem;
+}
+
+.backBtn {
+  background: none;
+  border: none;
+  color: #4f9cf9;
+  cursor: pointer;
+  font-size: 0.9rem;
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+
+.header h1 {
+  font-size: 1.8rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.filterBar {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.filterBtn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 30px;
+  padding: 0.3rem 1rem;
+  cursor: pointer;
+  color: #ccc;
+}
+
+.filterBtn.active {
+  background: #4f9cf9;
+  color: white;
+}
+
+.tasksTable {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tableHeader {
+  display: grid;
+  grid-template-columns: 80px 120px 80px 100px 150px 70px 80px;
+  padding: 0.5rem;
+  font-weight: bold;
+  color: #aaa;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.taskRow {
+  display: grid;
+  grid-template-columns: 80px 120px 80px 100px 150px 70px 80px;
+  align-items: center;
+  padding: 0.5rem;
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 12px;
+  font-size: 0.85rem;
+}
+
+.taskId {
+  font-family: monospace;
+}
+
+.taskStatus {
+  text-transform: capitalize;
+  padding: 0.1rem 0.4rem;
+  border-radius: 20px;
+  width: fit-content;
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.statusPending {
+  background: rgba(255, 152, 0, 0.2);
+  color: #ff9800;
+}
+.statusProcessing {
+  background: rgba(33, 150, 243, 0.2);
+  color: #2196f3;
+}
+.statusCompleted {
+  background: rgba(76, 175, 80, 0.2);
+  color: #4caf50;
+}
+.statusFailed {
+  background: rgba(244, 67, 54, 0.2);
+  color: #f44336;
+}
+
+.retryBtn {
+  background: rgba(79, 156, 249, 0.15);
+  border: 1px solid rgba(79, 156, 249, 0.3);
+  border-radius: 20px;
+  padding: 0.1rem 0.5rem;
+  cursor: pointer;
+  color: #4f9cf9;
+  font-size: 0.7rem;
+}
+
+.spinnerSmall {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #4f9cf9;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.emptyState {
+  text-align: center;
+  padding: 2rem;
+  color: #aaa;
+}

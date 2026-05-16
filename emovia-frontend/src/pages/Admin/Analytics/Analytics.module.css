@@ -1,0 +1,449 @@
+/* src/pages/Admin/Analytics/Analytics.module.css */
+
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.loadingSpinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(255, 255, 255, 0.1);
+  border-top-color: #4f9cf9;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin: 3rem auto;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.errorState {
+  text-align: center;
+  padding: 3rem;
+  color: #f44336;
+}
+
+.header {
+  margin-bottom: 2rem;
+}
+
+.backBtn {
+  background: none;
+  border: none;
+  color: #4f9cf9;
+  cursor: pointer;
+  font-size: 0.9rem;
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+
+.header h1 {
+  font-size: 1.8rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.rangeTabs {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.rangeTab {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 30px;
+  padding: 0.3rem 1rem;
+  cursor: pointer;
+  color: #ccc;
+}
+
+.rangeTab.active {
+  background: #4f9cf9;
+  color: white;
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.statCard {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  padding: 1rem;
+  text-align: center;
+}
+
+.statValue {
+  font-size: 2rem;
+  font-weight: bold;
+  color: #4f9cf9;
+}
+
+.statLabel {
+  font-size: 0.8rem;
+  color: #aaa;
+}
+
+.statSub {
+  font-size: 0.7rem;
+  color: #777;
+  margin-top: 0.3rem;
+}
+
+.chartCard {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 20px;
+  padding: 1rem;
+  margin-bottom: 2rem;
+}
+
+.chartCard h3 {
+  margin-bottom: 1rem;
+}
+
+.barChart {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  height: 150px;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+}
+
+.barWrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 40px;
+}
+
+.bar {
+  width: 30px;
+  background: #4f9cf9;
+  border-radius: 6px 6px 0 0;
+  transition: height 0.3s;
+}
+
+.barLabel {
+  font-size: 0.7rem;
+  color: #aaa;
+  margin-top: 0.3rem;
+}
+
+.doubleBarChart {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  height: 150px;
+  overflow-x: auto;
+}
+
+.doubleBarWrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 50px;
+}
+
+.clientBar, .peerBar {
+  width: 20px;
+  margin: 0 2px;
+  border-radius: 4px 4px 0 0;
+}
+
+.clientBar { background: #4f9cf9; }
+.peerBar { background: #ff9800; }
+
+.legend {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1rem;
+  font-size: 0.7rem;
+}
+
+.clientDot, .peerDot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 0.3rem;
+}
+
+.clientDot { background: #4f9cf9; }
+.peerDot { background: #ff9800; }
+/* Append to src/pages/Admin/Analytics/Analytics.module.css */
+
+/* Funnel styles */
+.funnelContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin: 2rem 0;
+}
+
+.funnelStage {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.funnelBarWrapper {
+  flex: 2;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 30px;
+  height: 40px;
+  overflow: hidden;
+}
+
+.funnelBar {
+  background: linear-gradient(90deg, #4f9cf9, #ff9800);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 1rem;
+  border-radius: 30px;
+  transition: width 0.5s ease;
+}
+
+.funnelCount {
+  color: white;
+  font-weight: bold;
+  font-size: 0.9rem;
+}
+
+.funnelInfo {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.funnelStageName {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.funnelRate {
+  font-size: 0.7rem;
+  color: #aaa;
+}
+
+.insightBox {
+  background: rgba(79, 156, 249, 0.1);
+  border-left: 3px solid #4f9cf9;
+  padding: 1rem;
+  border-radius: 12px;
+  margin-top: 1rem;
+}
+
+.insightBox h3 {
+  margin-bottom: 0.5rem;
+}
+
+/* Two column layout for topic trends */
+.twoColumnGrid {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 1.5rem;
+}
+
+.topTopicsList {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 20px;
+  padding: 1rem;
+}
+
+.topTopicsList h3 {
+  margin-bottom: 1rem;
+}
+
+.topicItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.6rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.topicItem:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.topicItem.active {
+  background: rgba(79, 156, 249, 0.1);
+  border-left: 3px solid #4f9cf9;
+}
+
+.topicName {
+  font-weight: 500;
+}
+
+.topicStats {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.topicCount {
+  font-size: 0.8rem;
+  color: #aaa;
+}
+
+.trendUp {
+  color: #4caf50;
+  font-size: 0.7rem;
+}
+
+.trendDown {
+  color: #f44336;
+  font-size: 0.7rem;
+}
+
+.topicChart {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 20px;
+  padding: 1rem;
+}
+
+/* Cohort table */
+.cohortTable {
+  overflow-x: auto;
+}
+
+.tableHeader, .cohortRow {
+  display: grid;
+  grid-template-columns: 100px 70px 70px 70px 70px 70px 70px 70px;
+  padding: 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.tableHeader {
+  font-weight: bold;
+  color: #aaa;
+}
+
+.cohortRow {
+  background: rgba(255, 255, 255, 0.02);
+  margin-bottom: 0.25rem;
+  border-radius: 8px;
+}
+
+.cohortMonth {
+  font-weight: 500;
+}
+
+.highRetention {
+  color: #4caf50;
+  font-weight: bold;
+}
+
+.mediumRetention {
+  color: #ff9800;
+}
+
+.lowRetention {
+  color: #f44336;
+}
+
+.userTypeTabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.userTypeTab {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 30px;
+  padding: 0.3rem 1rem;
+  cursor: pointer;
+  color: #ccc;
+}
+
+.userTypeTab.active {
+  background: #4f9cf9;
+  color: white;
+}
+
+/* Match quality grid */
+.matchQualityGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.matchQualityCard {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 20px;
+  padding: 1rem;
+}
+
+.matchTypeHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.matchTypeHeader h3 {
+  margin: 0;
+}
+
+.matchCount {
+  font-size: 0.7rem;
+  color: #aaa;
+}
+
+.metricRow {
+  display: flex;
+  justify-content: space-around;
+  margin: 1rem 0;
+}
+
+.metric {
+  text-align: center;
+}
+
+.metricValue {
+  font-size: 1.5rem;
+  font-weight: bold;
+}
+
+.metricLabel {
+  font-size: 0.7rem;
+  color: #aaa;
+}
+
+.progressBar {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  height: 8px;
+  margin: 0.5rem 0;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: 10px;
+}
+
+@media (max-width: 768px) {
+  .twoColumnGrid {
+    grid-template-columns: 1fr;
+  }
+  .tableHeader, .cohortRow {
+    grid-template-columns: 100px 60px 60px 60px 60px 60px 60px 60px;
+    font-size: 0.7rem;
+  }
+}

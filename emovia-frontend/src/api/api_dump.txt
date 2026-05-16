@@ -1,0 +1,2752 @@
+===== ./api_dump.txt =====
+
+
+===== ./auth.ts =====
+// src/api/auth.ts
+import { apiClient } from './client';
+
+export interface LoginCredentials { email: string; password: string; }
+
+export interface LoginResponse {
+  access: string;
+  refresh: string;
+  user_id: string;
+  email: string;
+  role: 'client' | 'peer' | 'admin';
+  full_name: string;
+  display_name?: string;   // set after onboarding, stored in localStorage
+  is_verified: boolean;
+  onboarding_done: boolean;
+  status?: string;
+  training_done?: boolean;
+}
+
+export interface ClientRegistrationData {
+  email: string; password: string; confirm_password: string;
+  terms_accepted: boolean; privacy_accepted: boolean;
+}
+
+export interface PeerApplicationData {
+  first_name: string; last_name: string; email: string; password: string;
+  confirm_password: string; bio: string; experience_tags: string[];
+  availability_slots: string[]; max_sessions_per_week: number; timezone: string;
+  language: string; motivation: string; referral_source: string; referral_detail?: string;
+  terms_accepted: boolean; privacy_accepted: boolean; code_of_conduct_accepted: boolean;
+  background_check_consent: boolean;
+}
+
+export interface EmailVerificationData { token: string; }
+export interface ResendVerificationData { email: string; }
+export interface PasswordChangeData { current_password: string; new_password: string; confirm_new_password: string; }
+export interface PasswordResetRequestData { email: string; }
+export interface PasswordResetConfirmData { token: string; new_password: string; confirm_password: string; }
+
+export const authApi = {
+  login: (credentials: LoginCredentials): Promise<LoginResponse> =>
+    apiClient.post('/api/users/auth/login/', credentials),
+
+  registerClient: (data: ClientRegistrationData): Promise<{ user_id: string; email: string; role: string; is_verified: boolean; message: string }> =>
+    apiClient.post('/api/users/register/client/', data),
+
+  applyPeer: (data: PeerApplicationData): Promise<{ user_id: string; email: string; role: string; is_verified: boolean; message: string }> =>
+    apiClient.post('/api/users/register/peer/', data),
+
+  verifyEmail: (data: EmailVerificationData): Promise<{ detail: string; is_verified: boolean; status?: string; role?: string }> =>
+    apiClient.post('/api/users/auth/verify-email/', data),
+
+  resendVerification: (data: ResendVerificationData): Promise<{ detail: string }> =>
+    apiClient.post('/api/users/auth/resend-verification/', data),
+
+  changePassword: (data: PasswordChangeData): Promise<{ detail: string }> =>
+    apiClient.post('/api/users/auth/password/change/', data),
+
+  requestPasswordReset: (data: PasswordResetRequestData): Promise<{ detail: string }> =>
+    apiClient.post('/api/users/auth/password/reset/', data),
+
+  confirmPasswordReset: (data: PasswordResetConfirmData): Promise<{ detail: string }> =>
+    apiClient.post('/api/users/auth/password/reset/confirm/', data),
+};
+
+===== ./client.ts =====
+// src/api/client.ts
+import { API_CONFIG } from '../config';
+
+class ApiClient {
+  private baseURL: string;
+  private accessToken: string | null = null;
+  private refreshToken: string | null = null;
+
+  constructor(baseURL: string) {
+    this.baseURL = baseURL;
+    this.loadTokens();
+  }
+
+  private loadTokens() {
+    this.accessToken = localStorage.getItem('access_token');
+    this.refreshToken = localStorage.getItem('refresh_token');
+  }
+
+  private saveTokens(access: string, refresh: string) {
+    this.accessToken = access;
+    this.refreshToken = refresh;
+    localStorage.setItem('access_token', access);
+    localStorage.setItem('refresh_token', refresh);
+  }
+
+  clearTokens() {
+    this.accessToken = null;
+    this.refreshToken = null;
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('user');
+  }
+
+  private async refreshAccessToken(): Promise<string | null> {
+    if (!this.refreshToken) return null;
+    try {
+      const response = await fetch(`${this.baseURL}/api/users/auth/token/refresh/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh: this.refreshToken }),
+      });
+      if (response.ok) {
+        const data = await response.json();
+        this.saveTokens(data.access, this.refreshToken);
+        return data.access;
+      }
+      this.clearTokens();
+      window.location.href = '/login';
+      return null;
+    } catch {
+      this.clearTokens();
+      window.location.href = '/login';
+      return null;
+    }
+  }
+
+  async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    this.loadTokens();
+
+    const makeRequest = async (token?: string): Promise<Response> => {
+      const headers: HeadersInit = {
+        'Content-Type': 'application/json',
+        ...options.headers,
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      return fetch(`${this.baseURL}${endpoint}`, { ...options, headers });
+    };
+
+    let response = await makeRequest(this.accessToken || undefined);
+
+    // If unauthorized, try to refresh token
+    if (response.status === 401 && this.refreshToken) {
+      const newToken = await this.refreshAccessToken();
+      if (newToken) {
+        response = await makeRequest(newToken);
+      } else {
+        this.clearTokens();
+        window.location.href = '/login';
+        throw new Error('Session expired');
+      }
+    }
+
+    // Handle 204 No Content (DELETE success) - return empty object, don't try to parse JSON
+    if (response.status === 204) {
+      return {} as T;
+    }
+
+    // Parse error body and preserve all fields on the thrown error
+    if (!response.ok) {
+      let errorDetail = 'Request failed';
+      let errorData: any = {};
+      try {
+        errorData = await response.json();
+        errorDetail = errorData.detail || errorData.message || JSON.stringify(errorData);
+      } catch {
+        errorDetail = response.statusText;
+      }
+      const error: any = new Error(errorDetail);
+      error.code = errorData.code;
+      error.statusCode = response.status;
+      error.data = errorData;
+      throw error;
+    }
+
+    const data = await response.json();
+    return data as T;
+  }
+
+  get<T>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'GET' });
+  }
+
+  post<T>(endpoint: string, body?: any): Promise<T> {
+    return this.request<T>(endpoint, {
+      method: 'POST',
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  patch<T>(endpoint: string, body?: any): Promise<T> {
+    return this.request<T>(endpoint, {
+      method: 'PATCH',
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  delete<T>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'DELETE' });
+  }
+}
+
+export const apiClient = new ApiClient(process.env.REACT_APP_API_URL || 'http://localhost:8000');
+
+===== ./gamification.ts =====
+// src/api/gamification.ts
+// REST API client for gamification: levels, badges, streaks, milestones, XP history.
+// All user endpoints are read-only; write operations happen via internal service layer.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Types (aligned with gamification serializers)
+// ============================================================================
+
+export type BadgeCategory = string; // defined in backend models, e.g., 'engagement', 'milestone', etc.
+export type BadgeRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type StreakType = 'journaling' | 'sessions' | 'check_in';
+export type XPEventType = string; // e.g., 'first_journal_entry', 'daily_streak', etc.
+export type MilestoneType = string; // e.g., 'total_xp', 'journal_entries', 'sessions_completed'
+export type BadgeRole = 'any' | 'client' | 'peer';
+
+// Badge definition (catalogue)
+export interface BadgeDefinition {
+  badge_key: string;
+  name: string;
+  description: string;
+  category: BadgeCategory;
+  rarity: BadgeRarity;
+  icon_url?: string;
+  icon_emoji?: string;
+  color_hex?: string;
+  xp_reward: number;
+}
+
+// Earned badge instance
+export interface UserBadge {
+  id: string;
+  badge_key: string;
+  name: string;
+  description: string;
+  category: BadgeCategory;
+  rarity: BadgeRarity;
+  icon_url?: string;
+  icon_emoji?: string;
+  color_hex?: string;
+  xp_reward: number;
+  awarded_at: string;
+}
+
+// Milestone definition (pending)
+export interface MilestoneDefinition {
+  milestone_key: string;
+  name: string;
+  description: string;
+  milestone_type: MilestoneType;
+  threshold_value: number;
+  xp_reward: number;
+}
+
+// Reached milestone instance
+export interface UserMilestone {
+  id: string;
+  milestone_key: string;
+  name: string;
+  description: string;
+  milestone_type: MilestoneType;
+  threshold_value: number;
+  xp_reward: number;
+  reached_at: string;
+  reached_value: number;
+}
+
+// Streak record
+export interface UserStreak {
+  streak_type: StreakType;
+  current_streak: number;
+  longest_streak: number;
+  is_active: boolean;
+  last_activity_date: string | null;
+  streak_started_at: string | null;
+}
+
+// XP event log entry
+export interface XPEvent {
+  event_type: XPEventType;
+  xp_delta: number;
+  description: string;
+  occurred_at: string;
+}
+
+// User level & XP summary (lightweight)
+export interface UserLevel {
+  total_xp: number;
+  current_level: number;
+  level_name: string;
+  xp_to_next_level: number | null;
+  level_progress: number;   // 0.0 – 1.0
+  leveled_up_at: string | null;
+}
+
+// Full gamification summary (profile page)
+export interface GamificationSummary {
+  level: UserLevel;
+  badges: {
+    earned: UserBadge[];
+    earned_count: number;
+    available?: BadgeDefinition[];
+  };
+  streaks: UserStreak[];
+  milestones: {
+    reached: UserMilestone[];
+    pending: MilestoneDefinition[];
+  };
+  recent_xp: XPEvent[];
+}
+
+// ============================================================================
+// Helper: build URL with query parameters
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const gamificationApi = {
+  // -------------------------------------------------------------------------
+  // Summary (full profile)
+  // -------------------------------------------------------------------------
+  getSummary: (): Promise<GamificationSummary> =>
+    apiClient.get('/api/gamification/summary/'),
+
+  // -------------------------------------------------------------------------
+  // Level & XP (lightweight, for header)
+  // -------------------------------------------------------------------------
+  getLevel: (): Promise<UserLevel> =>
+    apiClient.get('/api/gamification/level/'),
+
+  // -------------------------------------------------------------------------
+  // Badges
+  // -------------------------------------------------------------------------
+  getBadges: (params?: { category?: BadgeCategory; rarity?: BadgeRarity }): Promise<{
+    earned: UserBadge[];
+    earned_count: number;
+    available: BadgeDefinition[];
+  }> =>
+    apiClient.get(buildUrl('/api/gamification/badges/', params)),
+
+  getEarnedBadges: (params?: { page?: number; page_size?: number; category?: BadgeCategory; rarity?: BadgeRarity }): Promise<PaginatedResponse<UserBadge>> =>
+    apiClient.get(buildUrl('/api/gamification/badges/earned/', params)),
+
+  // -------------------------------------------------------------------------
+  // Streaks
+  // -------------------------------------------------------------------------
+  getStreaks: (): Promise<{ streaks: UserStreak[] }> =>
+    apiClient.get('/api/gamification/streaks/'),
+
+  // -------------------------------------------------------------------------
+  // Milestones
+  // -------------------------------------------------------------------------
+  getMilestones: (): Promise<{
+    reached: UserMilestone[];
+    pending: MilestoneDefinition[];
+  }> =>
+    apiClient.get('/api/gamification/milestones/'),
+
+  // -------------------------------------------------------------------------
+  // XP History (paginated)
+  // -------------------------------------------------------------------------
+  getXPHistory: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<XPEvent>> =>
+    apiClient.get(buildUrl('/api/gamification/xp/history/', params)),
+
+  // -------------------------------------------------------------------------
+  // Leaderboard (intentionally returns "not available" per backend design)
+  // -------------------------------------------------------------------------
+  getLeaderboard: (): Promise<{ detail: string }> =>
+    apiClient.get('/api/gamification/leaderboard/'),
+
+  // -------------------------------------------------------------------------
+  // Admin endpoints (staff only)
+  // -------------------------------------------------------------------------
+  admin: {
+    getAllBadges: (params?: { category?: BadgeCategory }): Promise<{ badges: BadgeDefinition[]; count: number }> =>
+      apiClient.get(buildUrl('/api/gamification/admin/badges/', params)),
+
+    awardBadge: (badgeKey: string, userId: string): Promise<{ detail: string; badge_key: string; user_id: string; awarded_at: string }> =>
+      apiClient.post(`/api/gamification/admin/badges/${badgeKey}/award/${userId}/`, {}),
+  },
+};
+
+===== ./journal.ts =====
+// src/api/journal.ts
+// REST API client for private journaling (client-only).
+// All endpoints are scoped to the authenticated client.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Enums & Types (aligned with journal serializers/models)
+// ============================================================================
+
+export type EntryVisibility = 'private';
+export type MoodLabel =
+  | 'overwhelmed' | 'very_low' | 'low' | 'unsettled' | 'neutral'
+  | 'okay' | 'decent' | 'good' | 'great' | 'thriving';
+export type PromptCategory =
+  | 'reflection' | 'gratitude' | 'growth' | 'emotion'
+  | 'relationship' | 'self_care' | 'goal_setting' | 'crisis';
+export type MoodContext =
+  | 'morning' | 'after_session' | 'after_journaling' | 'midday' | 'evening' | 'random';
+
+export interface JournalSettings {
+  ai_reflection_enabled: boolean;
+  reminder_time: string | null;        // HH:MM:SS
+  reminder_days: number;               // bitmask 0–127
+  reminder_days_list: string[];        // e.g., ['Mon', 'Wed']
+  streak_goal: number;                 // 1–365
+  default_prompt_category: PromptCategory | '';
+  updated_at: string;
+}
+
+export interface JournalSettingsUpdate {
+  ai_reflection_enabled?: boolean;
+  reminder_time?: string | null;
+  reminder_days?: number;
+  streak_goal?: number;
+  default_prompt_category?: PromptCategory;
+}
+
+export interface JournalTag {
+  id: string;
+  name: string;
+  color_hex: string;
+  is_archived: boolean;
+  entry_count: number;
+  created_at: string;
+}
+
+export interface JournalTagCreate {
+  name: string;
+  color_hex?: string;   // e.g., "#6C63FF"
+}
+
+export interface MoodLog {
+  id: string;
+  entry_id: string | null;
+  mood_score: number;          // 1–10
+  mood_label: MoodLabel | '';
+  energy_level: number | null; // 1–10
+  context: MoodContext;
+  note: string;
+  logged_at: string;
+}
+
+export interface MoodLogCreate {
+  mood_score: number;
+  mood_label?: MoodLabel;
+  energy_level?: number | null;
+  context?: MoodContext;
+  note?: string;
+  logged_at?: string;          // ISO datetime, defaults to now
+  entry_id?: string | null;    // link to existing entry
+}
+
+export interface JournalPrompt {
+  id: string;
+  text: string;
+  category: PromptCategory;
+  is_featured: boolean;
+  for_after_session: boolean;
+}
+
+// Slim entry for list views
+export interface JournalEntryListItem {
+  id: string;
+  title: string;
+  word_count: number;
+  tags: Array<{ id: string; name: string; color_hex: string }>;
+  mood: { mood_score: number; mood_label: MoodLabel } | null;
+  has_reflection: boolean;
+  linked_session_id: string | null;
+  written_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// Full entry detail
+export interface JournalEntryDetail {
+  id: string;
+  title: string;
+  body: string;
+  ai_reflection: string;
+  word_count: number;
+  visibility: EntryVisibility;
+  tags: Array<{ id: string; name: string; color_hex: string }>;
+  mood_logs: MoodLog[];
+  prompt: JournalPrompt | null;
+  has_reflection: boolean;
+  ai_reflection_requested: boolean;
+  ai_reflection_at: string | null;
+  linked_session_id: string | null;
+  written_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JournalEntryCreate {
+  title?: string;
+  body: string;
+  tag_ids?: string[];           // UUIDs of existing tags
+  mood_score?: number | null;   // 1–10
+  mood_label?: MoodLabel;
+  energy_level?: number | null;
+  prompt_id?: string | null;
+  linked_session_id?: string | null;
+  written_at?: string;          // ISO datetime, within ±24h
+}
+
+export interface JournalEntryUpdate {
+  title?: string;
+  body?: string;
+  tag_ids?: string[];
+  mood_score?: number | null;
+  mood_label?: MoodLabel;
+  energy_level?: number | null;
+}
+
+export interface JournalStreak {
+  current_streak: number;
+  longest_streak: number;
+  last_entry_date: string | null;
+  streak_started: string | null;
+  total_entries: number;
+  total_words: number;
+  streak_goal: number;
+  goal_reached: boolean;
+  is_active_today: boolean;
+  updated_at: string;
+}
+
+// FIX: top_tags shape corrected to match what get_stats() actually returns:
+//   { "id": str(row["tag__id"]), "name": row["tag__name"], "color_hex": row["tag__color_hex"], "count": row["count"] }
+// Previously typed as { tag_name: string; count: number } which caused tag names to
+// silently render as undefined in JournalStats.tsx.
+export interface JournalTagStat {
+  id: string;
+  name: string;
+  color_hex: string;
+  count: number;
+}
+
+export interface JournalStats {
+  total_entries: number;
+  total_words: number;
+  average_words: number;
+  current_streak: number;
+  longest_streak: number;
+  entries_this_week: number;
+  entries_this_month: number;
+  mood_average_7d: number | null;
+  top_tags: JournalTagStat[];   // FIX: was Array<{ tag_name: string; count: number }>
+  writing_days: string[];       // ISO dates
+}
+
+export interface MoodTrend {
+  date: string;                  // YYYY-MM-DD
+  avg_score: number;
+  log_count: number;
+}
+
+export interface EntryFilterParams {
+  tag_id?: string;
+  start_date?: string;           // YYYY-MM-DD
+  end_date?: string;
+  search?: string;
+  has_mood?: boolean;
+  page?: number;
+  page_size?: number;
+}
+
+export interface MoodFilterParams {
+  start_date?: string;
+  end_date?: string;
+  context?: MoodContext;
+  page_size?: number;
+}
+
+// Helper to build URL with query params
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const journalApi = {
+  // -------------------------------------------------------------------------
+  // Settings
+  // -------------------------------------------------------------------------
+  getSettings: (): Promise<JournalSettings> =>
+    apiClient.get('/api/journal/settings/'),
+
+  updateSettings: (data: JournalSettingsUpdate): Promise<JournalSettings> =>
+    apiClient.patch('/api/journal/settings/', data),
+
+  // -------------------------------------------------------------------------
+  // Tags
+  // -------------------------------------------------------------------------
+  getTags: (params?: { archived?: boolean }): Promise<JournalTag[]> =>
+    apiClient.get(buildUrl('/api/journal/tags/', params)),
+
+  createTag: (data: JournalTagCreate): Promise<JournalTag> =>
+    apiClient.post('/api/journal/tags/', data),
+
+  updateTag: (
+    tagId: string,
+    data: { name?: string; color_hex?: string; is_archived?: boolean },
+  ): Promise<JournalTag> =>
+    apiClient.patch(`/api/journal/tags/${tagId}/`, data),
+
+  deleteTag: (tagId: string): Promise<void> =>
+    apiClient.delete(`/api/journal/tags/${tagId}/`),
+
+  // -------------------------------------------------------------------------
+  // Mood Logs (standalone)
+  // -------------------------------------------------------------------------
+  getMoodLogs: (params?: MoodFilterParams): Promise<PaginatedResponse<MoodLog>> =>
+    apiClient.get(buildUrl('/api/journal/moods/', params)),
+
+  createMoodLog: (data: MoodLogCreate): Promise<MoodLog> =>
+    apiClient.post('/api/journal/moods/', data),
+
+  getMoodTrend: (params?: { start_date?: string; end_date?: string }): Promise<MoodTrend[]> =>
+    apiClient.get(buildUrl('/api/journal/moods/trend/', params)),
+
+  // -------------------------------------------------------------------------
+  // Prompts
+  // -------------------------------------------------------------------------
+  getDailyPrompt: (params?: { category?: PromptCategory }): Promise<JournalPrompt> =>
+    apiClient.get(buildUrl('/api/journal/prompts/daily/', params)),
+
+  getPrompts: (params?: {
+    category?: PromptCategory;
+    featured?: boolean;
+    after_session?: boolean;
+  }): Promise<JournalPrompt[]> =>
+    apiClient.get(buildUrl('/api/journal/prompts/', params)),
+
+  // -------------------------------------------------------------------------
+  // Journal Entries
+  // -------------------------------------------------------------------------
+  getEntries: (params?: EntryFilterParams): Promise<PaginatedResponse<JournalEntryListItem>> =>
+    apiClient.get(buildUrl('/api/journal/entries/', params)),
+
+  getEntry: (entryId: string): Promise<JournalEntryDetail> =>
+    apiClient.get(`/api/journal/entries/${entryId}/`),
+
+  createEntry: (data: JournalEntryCreate): Promise<JournalEntryDetail> =>
+    apiClient.post('/api/journal/entries/', data),
+
+  updateEntry: (entryId: string, data: JournalEntryUpdate): Promise<JournalEntryDetail> =>
+    apiClient.patch(`/api/journal/entries/${entryId}/`, data),
+
+  deleteEntry: (entryId: string): Promise<void> =>
+    apiClient.delete(`/api/journal/entries/${entryId}/`),
+
+  requestAiReflection: (entryId: string): Promise<{ detail: string }> =>
+    apiClient.post(`/api/journal/entries/${entryId}/reflect/`, {}),
+
+  // -------------------------------------------------------------------------
+  // Stats & Streak
+  // -------------------------------------------------------------------------
+  getStats: (): Promise<JournalStats> =>
+    apiClient.get('/api/journal/stats/'),
+
+  getStreak: (): Promise<JournalStreak> =>
+    apiClient.get('/api/journal/streak/'),
+};
+
+===== ./matching.ts =====
+// src/api/matching.ts
+import { apiClient } from './client';
+
+export interface MatchRequest { topic: string; }
+export interface MatchResponse { session_id: string; peer_id: string; peer_name: string; experience_tags: string[]; }
+export interface Session {
+  id: string; peer_id?: string; client_id?: string; peer_name?: string; client_name?: string;
+  status: 'pending' | 'active' | 'completed' | 'cancelled'; scheduled_at: string;
+  duration_minutes: number; topic_tags: string[]; feedback_given: boolean;
+}
+export interface FeedbackRequest { rating: number; feedback: string; }
+
+export const matchingApi = {
+  findMatch: (topic: string): Promise<MatchResponse> =>
+    apiClient.post('/api/matching/match/', { topic }),
+  acceptMatch: (sessionId: string): Promise<{ detail: string }> =>
+    apiClient.post(`/api/sessions/${sessionId}/accept/`),
+  getClientSessions: (): Promise<{ upcoming: Session[]; past: Session[] }> =>
+    apiClient.get('/api/sessions/client/upcoming/'),
+  getPeerSessions: (): Promise<{ upcoming: Session[]; past: Session[] }> =>
+    apiClient.get('/api/sessions/peer/upcoming/'),
+  submitFeedback: (sessionId: string, data: FeedbackRequest): Promise<{ detail: string }> =>
+    apiClient.post(`/api/sessions/${sessionId}/feedback/`, data),
+  joinSession: (sessionId: string): Promise<{ room_url: string }> =>
+    apiClient.get(`/api/sessions/${sessionId}/join/`),
+};
+
+
+===== ./moderation.ts =====
+// src/api/moderation.ts
+// REST API client for moderation: content reports, moderation flags, user restrictions, appeals, admin actions.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Types (aligned with moderation serializers)
+// ============================================================================
+
+export type ReportCategory = 'harassment' | 'hate_speech' | 'self_harm' | 'suicide' | 'spam' | 'inappropriate' | 'other';
+export type ReportStatus = 'pending' | 'dismissed' | 'warned' | 'banned' | 'muted' | 'escalated';
+export type FlagSeverity = 'low' | 'medium' | 'high' | 'critical';
+export type FlagSource = 'ai_model' | 'keyword' | 'heuristic' | 'user_report';
+export type ModerationActionType = 'warning' | 'mute' | 'ban' | 'appeal_granted' | 'appeal_denied';
+export type AppealStatus = 'pending' | 'approved' | 'denied';
+
+// ContentReport (user-facing)
+export interface ContentReport {
+  id: string;
+  reporter_name: string;
+  reported_user_name: string;
+  reported_message_id?: string | null;
+  reported_session_id?: string | null;
+  category: ReportCategory;
+  description?: string;
+  snippet?: string;
+  status: ReportStatus;
+  resolution_note?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// ContentReport (admin-facing full)
+export interface ContentReportAdmin extends ContentReport {
+  reporter?: string;
+  reported_user?: string;
+  reviewed_by?: string | null;
+  reviewed_by_email?: string | null;
+  duplicate_hash?: string | null;
+  reporter_email?: string;
+  reported_user_email?: string;
+}
+
+// Create report payload
+export interface CreateReportPayload {
+  reported_user_id?: string | null;
+  reported_message_id?: string | null;
+  reported_session_id?: string | null;
+  category: ReportCategory;
+  description?: string;
+  snippet?: string;
+}
+
+// ModerationFlag
+export interface ModerationFlag {
+  id: string;
+  source: FlagSource;
+  severity: FlagSeverity;
+  user_email: string;
+  message_id?: string | null;
+  session_id?: string | null;
+  rule_name?: string;
+  confidence?: number | null;
+  matched_terms: string[];
+  metadata?: any;
+  auto_hidden: boolean;
+  auto_notified_moderator: boolean;
+  resolved: boolean;
+  resolved_by_email?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+}
+
+// Resolve flag payload
+export interface ResolveFlagPayload {
+  resolved?: boolean;
+  resolution_note?: string;
+}
+
+// UserModerationHistory (user-facing)
+export interface UserModerationHistory {
+  id: string;
+  action_type: ModerationActionType;
+  reason_code: string;
+  reason_text: string;
+  duration_days?: number | null;
+  expires_at?: string | null;
+  issued_by_email: string;
+  issued_at: string;
+  is_active: boolean;
+  appeal_requested: boolean;
+  appeal_resolved?: boolean | null;
+}
+
+// UserModerationHistory (admin)
+export interface UserModerationHistoryAdmin extends UserModerationHistory {
+  user?: string;
+  user_email?: string;
+  related_report_id?: string | null;
+  related_flag_id?: string | null;
+  appeal_approved?: boolean | null;
+  appeal_decision_note?: string | null;
+  appeal_resolved_at?: string | null;
+}
+
+// Appeal request payload
+export interface AppealRequestPayload {
+  reason: string;
+}
+
+// Resolve appeal payload (admin)
+export interface AppealResolvePayload {
+  approved: boolean;
+  decision_note?: string;
+}
+
+// BlockedContentHash (admin)
+export interface BlockedContentHash {
+  id: string;
+  hash_hex: string;
+  content_type: 'message' | 'image_hash' | 'url';
+  added_by_email: string;
+  added_at: string;
+  expires_at?: string | null;
+  reason: string;
+}
+
+// Create blocked content payload (admin)
+export interface BlockContentPayload {
+  content_type: 'message' | 'image_hash' | 'url';
+  raw_content: string;
+  expires_days?: number | null;
+  reason: string;
+}
+
+// Moderation summary (admin dashboard)
+export interface ModerationSummary {
+  pending_reports: number;
+  pending_flags: number;
+  active_bans: number;
+  active_mutes: number;
+  pending_appeals: number;
+  reports_today: number;
+  flags_today: number;
+  actions_today: number;
+}
+
+// Restriction summary for current user
+export interface MyRestrictions {
+  warnings: UserModerationHistory[];
+  mutes: UserModerationHistory[];
+  bans: UserModerationHistory[];
+  active_restrictions: UserModerationHistory[];
+}
+
+// Internal flag creation payload (for AI/keyword service)
+export interface InternalFlagPayload {
+  user_id: string;
+  source: FlagSource;
+  severity: FlagSeverity;
+  message_id?: string | null;
+  session_id?: string | null;
+  rule_name?: string;
+  confidence?: number;
+  matched_terms?: string[];
+  metadata?: any;
+}
+
+// ============================================================================
+// Helper: build URL with query parameters
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client (user endpoints)
+// ============================================================================
+
+export const moderationApi = {
+  // -------------------------------------------------------------------------
+  // Reports (user)
+  // -------------------------------------------------------------------------
+  submitReport: (data: CreateReportPayload): Promise<ContentReport> =>
+    apiClient.post('/api/moderation/reports/', data),
+
+  getMyReports: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<ContentReport>> =>
+    apiClient.get(buildUrl('/api/moderation/reports/', params)),
+
+  getMyReportDetail: (reportId: string): Promise<ContentReport> =>
+    apiClient.get(`/api/moderation/reports/${reportId}/`),
+
+  // -------------------------------------------------------------------------
+  // My restrictions (active bans/mutes/warnings)
+  // -------------------------------------------------------------------------
+  getMyRestrictions: (): Promise<MyRestrictions> =>
+    apiClient.get('/api/moderation/my-restrictions/'),
+
+  // -------------------------------------------------------------------------
+  // Appeals (user)
+  // -------------------------------------------------------------------------
+  submitAppeal: (historyId: string, data: AppealRequestPayload): Promise<{ detail: string }> =>
+    apiClient.post(`/api/moderation/appeals/${historyId}/`, data),
+
+  // -------------------------------------------------------------------------
+  // Admin endpoints (will 403 for non-admin)
+  // -------------------------------------------------------------------------
+  admin: {
+    // Reports
+    getAllReports: (params?: { page?: number; page_size?: number; status?: ReportStatus }): Promise<PaginatedResponse<ContentReportAdmin>> =>
+      apiClient.get(buildUrl('/api/moderation/admin/reports/', params)),
+
+    resolveReport: (reportId: string, action: 'dismiss' | 'warn' | 'ban' | 'mute' | 'escalate', note?: string): Promise<ContentReportAdmin> =>
+      apiClient.patch(`/api/moderation/admin/reports/${reportId}/`, { action, note }),
+
+    // Flags
+    getAllFlags: (params?: { page?: number; page_size?: number; resolved?: boolean }): Promise<PaginatedResponse<ModerationFlag>> =>
+      apiClient.get(buildUrl('/api/moderation/admin/flags/', params)),
+
+    resolveFlag: (flagId: string, data?: ResolveFlagPayload): Promise<ModerationFlag> =>
+      apiClient.patch(`/api/moderation/admin/flags/${flagId}/`, data || { resolved: true }),
+
+    // User moderation history
+    getUserModerationHistory: (userId: string): Promise<UserModerationHistoryAdmin[]> =>
+      apiClient.get(`/api/moderation/admin/user-history/${userId}/`),
+
+    // Issue warnings, bans, mutes
+    issueWarning: (userId: string, reasonCode?: string, reasonText?: string, durationDays?: number | null): Promise<UserModerationHistoryAdmin> =>
+      apiClient.post('/api/moderation/admin/warn/', {
+        user_id: userId,
+        reason_code: reasonCode || 'other',
+        reason_text: reasonText || '',
+        duration_days: durationDays,
+      }),
+
+    issueBan: (userId: string, reasonCode?: string, reasonText?: string, durationDays?: number): Promise<UserModerationHistoryAdmin> =>
+      apiClient.post('/api/moderation/admin/ban/', {
+        user_id: userId,
+        reason_code: reasonCode || 'other',
+        reason_text: reasonText || '',
+        duration_days: durationDays || 7,
+      }),
+
+    issueMute: (userId: string, reasonCode?: string, reasonText?: string, durationDays?: number): Promise<UserModerationHistoryAdmin> =>
+      apiClient.post('/api/moderation/admin/mute/', {
+        user_id: userId,
+        reason_code: reasonCode || 'other',
+        reason_text: reasonText || '',
+        duration_days: durationDays || 3,
+      }),
+
+    // Appeals (admin)
+    resolveAppeal: (historyId: string, data: AppealResolvePayload): Promise<UserModerationHistoryAdmin> =>
+      apiClient.post(`/api/moderation/admin/appeals/${historyId}/resolve/`, data),
+
+    // Block content (admin)
+    blockContent: (data: BlockContentPayload): Promise<BlockedContentHash> =>
+      apiClient.post('/api/moderation/admin/block-content/', data),
+
+    // Dashboard summary
+    getModerationSummary: (): Promise<ModerationSummary> =>
+      apiClient.get('/api/moderation/admin/summary/'),
+  },
+
+  // -------------------------------------------------------------------------
+  // Internal endpoint (for AI/keyword service – admin/internal only)
+  // -------------------------------------------------------------------------
+  internal: {
+    createFlag: (data: InternalFlagPayload): Promise<ModerationFlag> =>
+      apiClient.post('/api/moderation/internal/flag/', data),
+  },
+};
+
+===== ./notifications.ts =====
+// src/api/notifications.ts
+// REST API client for notifications: inbox, preferences, push tokens.
+// WebSocket real-time delivery is handled by useWebSocket/useNotifications.
+
+import { apiClient } from './client';
+
+// ============================================================================
+// Types (aligned with notifications serializers)
+// ============================================================================
+
+export type NotificationType =
+  | 'match_found'
+  | 'match_accepted'
+  | 'session_reminder'
+  | 'session_feedback'
+  | 'message_received'
+  | 'room_closed'
+  | 'crisis_alert'
+  | 'safety_plan_reminder'
+  | 'journal_prompt'
+  | 'streak_milestone'
+  | 'badge_earned'
+  | 'system_announcement';
+
+export type NotificationPriority = 'low' | 'medium' | 'high' | 'critical';
+export type NotificationChannel = 'in_app' | 'email' | 'push';
+export type PushPlatform = 'ios' | 'android' | 'web';
+
+export interface Notification {
+  id: string;
+  notification_type: NotificationType;
+  priority: NotificationPriority;
+  title: string;
+  body: string;
+  channel_data?: Record<string, any>;
+  is_read: boolean;
+  read_at?: string | null;
+  is_archived: boolean;
+  scheduled_for?: string | null;
+  created_at: string;
+}
+
+export interface NotificationListItem {
+  id: string;
+  notification_type: NotificationType;
+  priority: NotificationPriority;
+  title: string;
+  body: string;
+  channel_data?: Record<string, any>;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationPreference {
+  id: string;
+  notification_type: NotificationType;
+  channel: NotificationChannel;
+  enabled: boolean;
+  quiet_hours_start?: string | null;
+  quiet_hours_end?: string | null;
+  updated_at: string;
+}
+
+export interface UpdatePreferencePayload {
+  notification_type: NotificationType;
+  channel: NotificationChannel;
+  enabled: boolean;
+  quiet_hours_start?: string | null;
+  quiet_hours_end?: string | null;
+}
+
+export interface BulkUpdatePreferencesPayload {
+  enabled: boolean;
+  channel?: NotificationChannel;
+  notification_types?: NotificationType[];
+}
+
+export interface PushToken {
+  id: string;
+  platform: PushPlatform;
+  device_name?: string;
+  app_version?: string;
+  registered_at: string;
+  is_active: boolean;
+}
+
+export interface RegisterPushTokenPayload {
+  token: string;
+  platform: PushPlatform;
+  device_name?: string;
+  app_version?: string;
+}
+
+export interface RemovePushTokenPayload {
+  token: string;
+}
+
+export interface UnreadCountResponse {
+  unread_count: number;
+}
+
+export interface MarkReadPayload {
+  notification_ids?: string[];
+}
+
+// ============================================================================
+// Helper: build URL with query parameters
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const notificationsApi = {
+  // -------------------------------------------------------------------------
+  // Inbox (notifications list)
+  // -------------------------------------------------------------------------
+  getNotifications: (params?: {
+    is_read?: boolean;
+    archived?: boolean;
+    type?: NotificationType;
+    page_size?: number;
+    cursor?: string;
+  }): Promise<{ results: NotificationListItem[]; next: string | null; previous: string | null }> => {
+    const queryParams: Record<string, any> = {};
+    if (params?.is_read !== undefined) queryParams.is_read = params.is_read;
+    if (params?.archived !== undefined) queryParams.archived = params.archived;
+    if (params?.type) queryParams.type = params.type;
+    if (params?.page_size) queryParams.page_size = params.page_size;
+    if (params?.cursor) queryParams.cursor = params.cursor;
+    return apiClient.get(buildUrl('/api/notifications/', queryParams));
+  },
+
+  getNotificationDetail: (notificationId: string): Promise<Notification> =>
+    apiClient.get(`/api/notifications/${notificationId}/`),
+
+  // -------------------------------------------------------------------------
+  // Unread Count (badge)
+  // -------------------------------------------------------------------------
+  getUnreadCount: (): Promise<UnreadCountResponse> =>
+    apiClient.get('/api/notifications/unread-count/'),
+
+  // -------------------------------------------------------------------------
+  // Mark Read (single, bulk, or all)
+  // -------------------------------------------------------------------------
+  markRead: (notificationIds?: string[]): Promise<{ detail: string; unread_count: number }> =>
+    apiClient.post('/api/notifications/mark-read/', { notification_ids: notificationIds }),
+
+  // -------------------------------------------------------------------------
+  // Archive
+  // -------------------------------------------------------------------------
+  archiveNotification: (notificationId: string): Promise<{ detail: string; unread_count: number }> =>
+    apiClient.post(`/api/notifications/${notificationId}/archive/`),
+
+  // -------------------------------------------------------------------------
+  // Preferences
+  // -------------------------------------------------------------------------
+  getPreferences: (): Promise<NotificationPreference[]> =>
+    apiClient.get('/api/notifications/preferences/'),
+
+  updatePreference: (data: UpdatePreferencePayload): Promise<NotificationPreference> =>
+    apiClient.patch('/api/notifications/preferences/', data),
+
+  bulkUpdatePreferences: (data: BulkUpdatePreferencesPayload): Promise<{ detail: string }> =>
+    apiClient.patch('/api/notifications/preferences/bulk/', data),
+
+  // -------------------------------------------------------------------------
+  // Push Tokens
+  // -------------------------------------------------------------------------
+  registerPushToken: (data: RegisterPushTokenPayload): Promise<{ detail: string; token_id: string }> =>
+    apiClient.post('/api/notifications/push-tokens/', data),
+
+  // DELETE with body – use the generic request method since delete() doesn't support body
+  removePushToken: (data: RemovePushTokenPayload): Promise<{ detail: string }> =>
+    apiClient.request('/api/notifications/push-tokens/', {
+      method: 'DELETE',
+      body: JSON.stringify(data),
+      headers: { 'Content-Type': 'application/json' },
+    }),
+};
+
+===== ./organizations.ts =====
+// src/api/organizations.ts
+// REST API client for multi-tenant organization management.
+// All endpoints require authentication and appropriate organization role permissions.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Types (aligned with organizations serializers)
+// ============================================================================
+
+export type OrganizationTier = 'free' | 'pro' | 'enterprise';
+export type OrganizationRole = 'owner' | 'admin' | 'peer' | 'client' | 'billing';
+export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'cancelled';
+export type BillingPeriod = 'monthly' | 'yearly';
+export type SubscriptionStatus = 'active' | 'canceled' | 'past_due' | 'trialing' | 'incomplete';
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+export type AuditAction = string; // e.g., 'member_added', 'role_changed', 'subscription_updated'
+
+// Organization (list view)
+export interface OrganizationListItem {
+  id: string;
+  slug: string;
+  name: string;
+  tier: OrganizationTier;
+  is_active: boolean;
+  is_suspended: boolean;
+  member_count: number;
+  created_at: string;
+}
+
+// Organization (detail view)
+export interface OrganizationDetail extends Omit<OrganizationListItem, 'member_count'> {
+  legal_name?: string;
+  email?: string;
+  phone?: string;
+  website?: string;
+  address_line1?: string;
+  address_line2?: string;
+  city?: string;
+  state?: string;
+  postal_code?: string;
+  country?: string;
+  logo_url?: string;
+  favicon_url?: string;
+  primary_color?: string;
+  secondary_color?: string;
+  email_logo_url?: string;
+  subscription_start?: string;
+  subscription_end?: string;
+  max_users?: number;
+  max_peers?: number;
+  max_clients?: number;
+  storage_limit_mb?: number;
+  features?: any;
+  data_residency?: string;
+  requires_consent?: boolean;
+  consent_version?: number;
+  members: OrganizationMembership[];
+  feature_flags: OrganizationFeatureFlag[];
+  subscription_info: Subscription | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// Create organization
+export interface OrganizationCreate {
+  slug: string;
+  name: string;
+  legal_name?: string;
+  email?: string;
+  phone?: string;
+  website?: string;
+  address_line1?: string;
+  address_line2?: string;
+  city?: string;
+  state?: string;
+  postal_code?: string;
+  country?: string;
+  logo_url?: string;
+  primary_color?: string;
+  secondary_color?: string;
+}
+
+// Update organization (partial)
+export type OrganizationUpdate = Partial<Pick<OrganizationDetail,
+  'name' | 'legal_name' | 'email' | 'phone' | 'website' |
+  'address_line1' | 'address_line2' | 'city' | 'state' | 'postal_code' | 'country' |
+  'logo_url' | 'favicon_url' | 'primary_color' | 'secondary_color' | 'email_logo_url' |
+  'data_residency' | 'requires_consent' | 'consent_version'
+>>;
+
+// Organization Membership
+export interface OrganizationMembership {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  user_email: string;
+  user_first_name: string;
+  user_last_name: string;
+  role: OrganizationRole;
+  is_active: boolean;
+  invited_by_email?: string;
+  invited_at?: string;
+  joined_at?: string;
+  left_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AddMemberPayload {
+  user_id: string;
+  role: OrganizationRole;
+}
+
+export interface ChangeMemberRolePayload {
+  role: OrganizationRole;
+}
+
+// Invitations
+export interface OrganizationInvitation {
+  id: string;
+  organization_id: string;
+  email: string;
+  role: OrganizationRole;
+  invited_by_email: string;
+  token: string;
+  expires_at: string;
+  is_expired: boolean;
+  status: InvitationStatus;
+  created_at: string;
+}
+
+export interface CreateInvitationPayload {
+  email: string;
+  role?: OrganizationRole;  // defaults to 'client'
+}
+
+export interface AcceptInvitationPayload {
+  token: string;
+}
+
+// Billing
+export interface BillingPlan {
+  id: string;
+  name: string;
+  tier: OrganizationTier;
+  price_monthly?: number;
+  price_yearly?: number;
+  max_users?: number;
+  max_peers?: number;
+  max_clients?: number;
+  storage_limit_mb?: number;
+  features: string[];
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Subscription {
+  current_period_end?: string;
+  id: string;
+  organization_id: string;
+  plan_id: string;
+  plan_name: string;
+  plan_tier: OrganizationTier;
+  billing_period: BillingPeriod;
+  status: SubscriptionStatus;
+  start_date: string;
+  end_date?: string;
+  cancel_at_period_end: boolean;
+  cancelled_at?: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateSubscriptionPayload {
+  plan_id: string;
+  billing_period: BillingPeriod;
+  start_date?: string;
+}
+
+export interface CancelSubscriptionPayload {
+  cancel_immediately?: boolean;
+}
+
+// Feature Flags
+export interface OrganizationFeatureFlag {
+  id: string;
+  feature_key: string;
+  is_enabled: boolean;
+  config?: any;
+  updated_at: string;
+}
+
+export interface UpdateFeatureFlagsPayload {
+  flags: Record<string, boolean>;  // key -> enabled
+}
+
+// Domains
+export interface OrganizationDomain {
+  id: string;
+  domain: string;
+  is_verified: boolean;
+  verified_at?: string;
+  created_at: string;
+}
+
+export interface AddDomainPayload {
+  domain: string;
+}
+
+export interface VerifyDomainPayload {
+  token: string;
+}
+
+// Audit Logs
+export interface OrganizationAuditLog {
+  id: string;
+  organization_id: string;
+  actor_email: string;
+  action: AuditAction;
+  details?: any;
+  ip_address?: string;
+  user_agent?: string;
+  created_at: string;
+}
+
+// Dashboard summary
+export interface OrganizationDashboardSummary {
+  total_members: number;
+  total_peers: number;
+  total_clients: number;
+  active_sessions_30d: number;
+  storage_used_mb: number;
+  storage_limit_mb: number;
+  subscription_status: string;
+  pending_invitations: number;
+  recently_active: Array<{
+    user_email: string;
+    last_active_at: string;
+  }>;
+}
+
+// ============================================================================
+// Helper: build URL with query parameters
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const organizationsApi = {
+  // -------------------------------------------------------------------------
+  // Organization CRUD
+  // -------------------------------------------------------------------------
+  getMyOrganizations: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<OrganizationListItem>> =>
+    apiClient.get(buildUrl('/api/organizations/', params)),
+
+  createOrganization: (data: OrganizationCreate): Promise<OrganizationDetail> =>
+    apiClient.post('/api/organizations/', data),
+
+  getOrganization: (slug: string): Promise<OrganizationDetail> =>
+    apiClient.get(`/api/organizations/${slug}/`),
+
+  updateOrganization: (slug: string, data: OrganizationUpdate): Promise<OrganizationDetail> =>
+    apiClient.patch(`/api/organizations/${slug}/`, data),
+
+  // -------------------------------------------------------------------------
+  // Memberships
+  // -------------------------------------------------------------------------
+  getMembers: (slug: string, params?: { role?: OrganizationRole; page?: number; page_size?: number }): Promise<PaginatedResponse<OrganizationMembership>> =>
+    apiClient.get(buildUrl(`/api/organizations/${slug}/members/`, params)),
+
+  addMember: (slug: string, data: AddMemberPayload): Promise<OrganizationMembership> =>
+    apiClient.post(`/api/organizations/${slug}/members/`, data),
+
+  removeMember: (slug: string, userId: string): Promise<void> =>
+    apiClient.delete(`/api/organizations/${slug}/members/${userId}/`),
+
+  changeMemberRole: (slug: string, userId: string, data: ChangeMemberRolePayload): Promise<OrganizationMembership> =>
+    apiClient.patch(`/api/organizations/${slug}/members/${userId}/`, data),
+
+  // -------------------------------------------------------------------------
+  // Invitations
+  // -------------------------------------------------------------------------
+  getInvitations: (slug: string, params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<OrganizationInvitation>> =>
+    apiClient.get(buildUrl(`/api/organizations/${slug}/invitations/`, params)),
+
+  createInvitation: (slug: string, data: CreateInvitationPayload): Promise<OrganizationInvitation> =>
+    apiClient.post(`/api/organizations/${slug}/invitations/`, data),
+
+  cancelInvitation: (slug: string, invitationId: string): Promise<void> =>
+    apiClient.delete(`/api/organizations/${slug}/invitations/${invitationId}/`),
+
+  // Public endpoint to accept invitation (requires authentication)
+  acceptInvitation: (data: AcceptInvitationPayload): Promise<{ detail: string; organization_id: string }> =>
+    apiClient.post('/api/organizations/invitations/accept/', data),
+
+  // -------------------------------------------------------------------------
+  // Subscription
+  // -------------------------------------------------------------------------
+  getSubscription: (slug: string): Promise<Subscription> =>
+    apiClient.get(`/api/organizations/${slug}/subscription/`),
+
+  createOrUpdateSubscription: (slug: string, data: CreateSubscriptionPayload): Promise<Subscription> =>
+    apiClient.post(`/api/organizations/${slug}/subscription/`, data),
+
+  cancelSubscription: (slug: string, cancelImmediately?: boolean): Promise<Subscription> =>
+    apiClient.post(`/api/organizations/${slug}/subscription/cancel/`, { cancel_immediately: cancelImmediately ?? false }),
+
+  // -------------------------------------------------------------------------
+  // Feature Flags
+  // -------------------------------------------------------------------------
+  getFeatureFlags: (slug: string): Promise<OrganizationFeatureFlag[]> =>
+    apiClient.get(`/api/organizations/${slug}/features/`),
+
+  updateFeatureFlags: (slug: string, data: UpdateFeatureFlagsPayload): Promise<{ detail: string }> =>
+    apiClient.patch(`/api/organizations/${slug}/features/`, data),
+
+  // -------------------------------------------------------------------------
+  // Domains
+  // -------------------------------------------------------------------------
+  getDomains: (slug: string): Promise<OrganizationDomain[]> =>
+    apiClient.get(`/api/organizations/${slug}/domains/`),
+
+  addDomain: (slug: string, data: AddDomainPayload): Promise<OrganizationDomain> =>
+    apiClient.post(`/api/organizations/${slug}/domains/`, data),
+
+  verifyDomain: (slug: string, domainId: string, data: VerifyDomainPayload): Promise<OrganizationDomain> =>
+    apiClient.post(`/api/organizations/${slug}/domains/${domainId}/verify/`, data),
+
+  // -------------------------------------------------------------------------
+  // Audit Logs
+  // -------------------------------------------------------------------------
+  getAuditLogs: (slug: string, params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<OrganizationAuditLog>> =>
+    apiClient.get(buildUrl(`/api/organizations/${slug}/audit-logs/`, params)),
+
+  // -------------------------------------------------------------------------
+  // Dashboard Summary
+  // -------------------------------------------------------------------------
+  getDashboardSummary: (slug: string): Promise<OrganizationDashboardSummary> =>
+    apiClient.get(`/api/organizations/${slug}/dashboard/`),
+};
+
+===== ./payments.ts =====
+// src/api/payments.ts
+// REST API client for payments and billing.
+// Backend not yet implemented – endpoints are placeholders for future integration.
+// Based on typical Stripe/PayPal billing patterns.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Types
+// ============================================================================
+
+export type PaymentMethodType = 'card' | 'bank_account' | 'paypal';
+export type CardBrand = 'visa' | 'mastercard' | 'amex' | 'discover' | 'jcb' | 'unionpay';
+export type SubscriptionStatus = 'active' | 'canceled' | 'past_due' | 'incomplete' | 'trialing';
+export type InvoiceStatus = 'draft' | 'open' | 'paid' | 'uncollectible' | 'void';
+export type BillingPeriod = 'monthly' | 'yearly';
+
+// Payment Method
+export interface PaymentMethod {
+  id: string;
+  type: PaymentMethodType;
+  is_default: boolean;
+  // Card details
+  card_last4?: string;
+  card_brand?: CardBrand;
+  card_exp_month?: number;
+  card_exp_year?: number;
+  // Bank account
+  bank_last4?: string;
+  bank_name?: string;
+  // PayPal
+  paypal_email?: string;
+  // Metadata
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AddPaymentMethodPayload {
+  payment_method_id: string;     // Stripe/PayPal payment method ID
+  set_as_default?: boolean;
+}
+
+export interface SetDefaultPaymentMethodPayload {
+  payment_method_id: string;
+}
+
+// Subscription Plan (product catalog)
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  description: string;
+  price_monthly?: number;
+  price_yearly?: number;
+  currency: string;              // e.g., 'usd', 'eur'
+  features: string[];
+  is_active: boolean;
+}
+
+// User's current subscription
+export interface Subscription {
+  id: string;
+  plan_id: string;
+  plan_name: string;
+  status: SubscriptionStatus;
+  current_period_start: string;
+  current_period_end: string;
+  cancel_at_period_end: boolean;
+  cancelled_at?: string;
+  trial_end?: string;
+  payment_method_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpdateSubscriptionPayload {
+  plan_id: string;
+  billing_period: BillingPeriod;
+}
+
+export interface CancelSubscriptionPayload {
+  cancel_at_period_end?: boolean;  // true = cancel at end, false = immediate (if allowed)
+}
+
+// Invoice
+export interface Invoice {
+  id: string;
+  number: string;
+  status: InvoiceStatus;
+  amount_due: number;
+  amount_paid: number;
+  amount_remaining: number;
+  currency: string;
+  description?: string;
+  invoice_pdf_url?: string;
+  hosted_invoice_url?: string;
+  due_date?: string;
+  paid_at?: string;
+  period_start?: string;
+  period_end?: string;
+  lines: InvoiceLineItem[];
+  created_at: string;
+}
+
+export interface InvoiceLineItem {
+  id: string;
+  description: string;
+  quantity: number;
+  unit_amount: number;
+  amount: number;
+  period_start?: string;
+  period_end?: string;
+}
+
+// Billing portal session (for Stripe Customer Portal)
+export interface BillingPortalSession {
+  url: string;
+}
+
+// Checkout session (for one-time payment or subscription)
+export interface CheckoutSession {
+  id: string;
+  url: string;
+}
+
+export interface CreateCheckoutPayload {
+  plan_id?: string;              // for subscription
+  billing_period?: BillingPeriod;
+  success_url: string;
+  cancel_url: string;
+}
+
+// ============================================================================
+// Helper: build URL with query parameters
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const paymentsApi = {
+  // -------------------------------------------------------------------------
+  // Payment Methods
+  // -------------------------------------------------------------------------
+  getPaymentMethods: (): Promise<PaymentMethod[]> =>
+    apiClient.get('/api/payments/payment-methods/'),
+
+  addPaymentMethod: (data: AddPaymentMethodPayload): Promise<PaymentMethod> =>
+    apiClient.post('/api/payments/payment-methods/', data),
+
+  setDefaultPaymentMethod: (data: SetDefaultPaymentMethodPayload): Promise<{ detail: string }> =>
+    apiClient.post('/api/payments/payment-methods/default/', data),
+
+  deletePaymentMethod: (paymentMethodId: string): Promise<void> =>
+    apiClient.delete(`/api/payments/payment-methods/${paymentMethodId}/`),
+
+  // -------------------------------------------------------------------------
+  // Subscription Plans (catalog)
+  // -------------------------------------------------------------------------
+  getSubscriptionPlans: (params?: { active_only?: boolean }): Promise<SubscriptionPlan[]> =>
+    apiClient.get(buildUrl('/api/payments/plans/', params)),
+
+  getSubscriptionPlan: (planId: string): Promise<SubscriptionPlan> =>
+    apiClient.get(`/api/payments/plans/${planId}/`),
+
+  // -------------------------------------------------------------------------
+  // Current User's Subscription
+  // -------------------------------------------------------------------------
+  getCurrentSubscription: (): Promise<Subscription | null> =>
+    apiClient.get('/api/payments/subscription/'),
+
+  createSubscription: (data: UpdateSubscriptionPayload): Promise<Subscription> =>
+    apiClient.post('/api/payments/subscription/', data),
+
+  updateSubscription: (data: UpdateSubscriptionPayload): Promise<Subscription> =>
+    apiClient.patch('/api/payments/subscription/', data),
+
+  cancelSubscription: (data?: CancelSubscriptionPayload): Promise<Subscription> =>
+    apiClient.post('/api/payments/subscription/cancel/', data || {}),
+
+  // -------------------------------------------------------------------------
+  // Invoices
+  // -------------------------------------------------------------------------
+  getInvoices: (params?: { page?: number; page_size?: number; status?: InvoiceStatus }): Promise<PaginatedResponse<Invoice>> =>
+    apiClient.get(buildUrl('/api/payments/invoices/', params)),
+
+  getInvoice: (invoiceId: string): Promise<Invoice> =>
+    apiClient.get(`/api/payments/invoices/${invoiceId}/`),
+
+  getUpcomingInvoice: (): Promise<Invoice> =>
+    apiClient.get('/api/payments/invoices/upcoming/'),
+
+  // -------------------------------------------------------------------------
+  // Checkout & Billing Portal (for redirects)
+  // -------------------------------------------------------------------------
+  createCheckoutSession: (data: CreateCheckoutPayload): Promise<CheckoutSession> =>
+    apiClient.post('/api/payments/create-checkout-session/', data),
+
+  createBillingPortalSession: (returnUrl: string): Promise<BillingPortalSession> =>
+    apiClient.post('/api/payments/create-portal-session/', { return_url: returnUrl }),
+};
+
+===== ./profiles.ts =====
+// src/api/profiles.ts
+import { apiClient } from './client';
+
+export interface ClientProfile {
+  user: { id: string; email: string; first_name: string; last_name: string; full_name: string; role: string; is_verified: boolean; };
+  display_name: string; anonymity: string; avatar: string | null; timezone: string; language: string;
+  topic_tags: string[]; total_sessions: number; sessions_this_month: number; last_session_at: string | null;
+  onboarding_complete: boolean; onboarding_step: number; created_at: string; updated_at: string;
+}
+export interface ClientProfileUpdate {
+  display_name?: string; anonymity?: string; avatar?: File; timezone?: string; language?: string; topic_tags_list?: string[];
+}
+export interface PeerProfile {
+  user: { id: string; email: string; first_name: string; last_name: string; full_name: string; role: string; is_verified: boolean;   accepts_vent_sessions?: boolean;
+};
+  display_name: string; bio: string; avatar: string | null; experience_tags: string[]; status: string;
+  training_modules_completed: number; training_completed_at: string | null; timezone: string; language: string;
+  availability: string[]; max_sessions_per_week: number; is_available_now: boolean; total_sessions: number;
+  sessions_this_month: number; last_session_at: string | null; average_rating: number; total_ratings: number;
+  onboarding_complete: boolean; onboarding_step: number; created_at: string; updated_at: string;
+}
+export interface PeerProfileUpdate {
+  display_name?: string; bio?: string; avatar?: File; experience_tags_list?: string[];
+  timezone?: string; language?: string; availability_list?: string[]; max_sessions_per_week?: number; is_available_now?: boolean;
+  accepts_vent_sessions?: boolean;
+}
+export interface PeerPublicCard {
+  display_name: string; first_name: string; bio: string; avatar: string | null;
+  experience_tags: string[]; average_rating: number; total_sessions: number; language: string; is_available_now: boolean;
+}
+export interface PaginatedResponse<T> { count: number; next: string | null; previous: string | null; results: T[]; }
+
+export const profileApi = {
+  getClientProfile: (): Promise<ClientProfile> => apiClient.get('/api/users/me/client/'),
+  updateClientProfile: (data: ClientProfileUpdate): Promise<ClientProfile> => apiClient.patch('/api/users/me/client/', data),
+  getPeerProfile: (): Promise<PeerProfile> => apiClient.get('/api/users/me/peer/'),
+  updatePeerProfile: (data: PeerProfileUpdate): Promise<PeerProfile> => apiClient.patch('/api/users/me/peer/', data),
+  togglePeerAvailability: (isAvailableNow: boolean): Promise<{ is_available_now: boolean; detail: string }> =>
+    apiClient.patch('/api/users/me/peer/availability/', { is_available_now: isAvailableNow }),
+  getAvailablePeers: (params?: { language?: string; experience?: string; page?: number; page_size?: number }): Promise<PaginatedResponse<PeerPublicCard>> =>
+    apiClient.get('/api/users/peers/?' + new URLSearchParams(params as any).toString()),
+};
+
+
+===== ./resources.ts =====
+// src/api/resources.ts
+// REST API client for resources: categories, resources, collections, crisis hotlines, user progress.
+// Handles both user-facing endpoints and admin CRUD.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Types (aligned with resources serializers)
+// ============================================================================
+
+export type ResourceType = 'article' | 'video' | 'audio' | 'external_link' | 'exercise';
+export type Audience = 'client' | 'peer' | 'both';
+export type Difficulty = 'beginner' | 'intermediate' | 'advanced';
+export type ProgressStatus = 'not_started' | 'in_progress' | 'completed' | 'bookmarked';
+
+// Resource Category
+export interface ResourceCategory {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  parent?: string | null;
+  parent_name?: string | null;
+  sort_order: number;
+  is_active: boolean;
+  icon?: string;
+  child_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResourceCategoryCreate {
+  name: string;
+  slug?: string;
+  description?: string;
+  parent?: string | null;
+  sort_order?: number;
+  icon?: string;
+}
+
+// Resource (list view – slim)
+export interface ResourceListItem {
+  id: string;
+  slug: string;
+  title: string;
+  summary?: string;
+  resource_type: ResourceType;
+  resource_type_display: string;
+  cover_image_url?: string;
+  estimated_minutes?: number;
+  audience: Audience;
+  audience_display: string;
+  is_crisis_resource: boolean;
+  featured: boolean;
+  published_at?: string;
+  view_count: number;
+  helpful_count: number;
+  helpful_percentage: number;
+  category_names: string[];
+}
+
+// Resource (detail view – full)
+export interface ResourceDetail extends Omit<ResourceListItem, 'summary' | 'category_names'> {
+  summary?: string;
+  content?: string;
+  topics?: string[];
+  categories: ResourceCategory[];
+  difficulty?: Difficulty;
+  difficulty_display?: string;
+  video_url?: string;
+  audio_url?: string;
+  external_url?: string;
+  pdf_file?: string;
+  emergency_phone?: string;
+  emergency_instructions?: string;
+  is_available: boolean;
+  user_progress?: {
+    status: ProgressStatus;
+    progress_percent: number;
+    started_at?: string;
+    completed_at?: string;
+    bookmarked_at?: string;
+  } | null;
+  user_feedback?: {
+    helpful: boolean;
+    comment: string;
+  } | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// User resource progress
+export interface UserResourceProgress {
+  id: string;
+  resource_id: string;
+  resource_title: string;
+  resource_slug: string;
+  resource_cover?: string;
+  status: ProgressStatus;
+  progress_percent: number;
+  started_at?: string;
+  completed_at?: string;
+  bookmarked_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProgressUpdatePayload {
+  status?: ProgressStatus;
+  progress_percent?: number;
+  exercise_data?: any;
+}
+
+export interface BookmarkTogglePayload {
+  bookmarked: boolean;
+}
+
+// Resource feedback
+export interface ResourceFeedback {
+  id: string;
+  resource_id: string;
+  resource_title: string;
+  helpful: boolean;
+  comment?: string;
+  user_name?: string;
+  created_at: string;
+}
+
+export interface FeedbackCreatePayload {
+  helpful: boolean;
+  comment?: string;
+}
+
+// Resource Collection
+export interface CollectionResource {
+  id: string;
+  resource_id: string;
+  resource_title: string;
+  resource_slug: string;
+  sort_order: number;
+}
+
+export interface ResourceCollection {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  cover_image_url?: string;
+  audience: Audience;
+  audience_display: string;
+  is_published: boolean;
+  sort_order: number;
+  resources: CollectionResource[];
+  resource_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResourceCollectionCreate {
+  name: string;
+  slug?: string;
+  description?: string;
+  cover_image_url?: string;
+  audience?: Audience;
+  sort_order?: number;
+}
+
+export interface AddToCollectionPayload {
+  resource_id: string;
+  sort_order?: number;
+}
+
+// Crisis Hotline
+export interface CrisisHotline {
+  id: string;
+  country_code: string;
+  region?: string;
+  name: string;
+  phone_number: string;
+  sms_number?: string;
+  is_24h: boolean;
+  website?: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+// Dashboard summary (admin)
+export interface ResourceDashboardSummary {
+  total_resources: number;
+  published_resources: number;
+  crisis_resources: number;
+  total_views: number;
+  total_completions: number;
+  avg_helpful_percentage: number;
+  top_resources: ResourceListItem[];
+}
+
+// Crisis endpoint response
+export interface CrisisResourcesResponse {
+  resources: ResourceListItem[];
+  hotlines: CrisisHotline[];
+}
+
+// ============================================================================
+// Helper: build URL with query parameters
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const resourcesApi = {
+  // -------------------------------------------------------------------------
+  // Categories (user – read only; admin adds via admin methods)
+  // -------------------------------------------------------------------------
+  getCategories: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<ResourceCategory>> =>
+    apiClient.get(buildUrl('/api/resources/categories/', params)),
+
+  getCategory: (slug: string): Promise<ResourceCategory> =>
+    apiClient.get(`/api/resources/categories/${slug}/`),
+
+  // -------------------------------------------------------------------------
+  // Resources (user)
+  // -------------------------------------------------------------------------
+  getResources: (params?: {
+    q?: string;
+    type?: ResourceType;
+    topic?: string;
+    category?: string;
+    crisis?: boolean;
+    page?: number;
+    page_size?: number;
+  }): Promise<PaginatedResponse<ResourceListItem>> =>
+    apiClient.get(buildUrl('/api/resources/', params)),
+
+  getResource: (slug: string): Promise<ResourceDetail> =>
+    apiClient.get(`/api/resources/${slug}/`),
+
+  getCrisisResources: (params?: { country?: string }): Promise<CrisisResourcesResponse> =>
+    apiClient.get(buildUrl('/api/resources/crisis/', params)),
+
+  // User actions on a resource
+  logResourceView: (slug: string): Promise<{ detail: string }> =>
+    apiClient.post(`/api/resources/${slug}/view/`, {}),
+
+  updateProgress: (slug: string, data: ProgressUpdatePayload): Promise<UserResourceProgress> =>
+    apiClient.post(`/api/resources/${slug}/progress/`, data),
+
+  toggleBookmark: (slug: string, data: BookmarkTogglePayload): Promise<{ bookmarked: boolean }> =>
+    apiClient.post(`/api/resources/${slug}/bookmark/`, data),
+
+  submitFeedback: (slug: string, data: FeedbackCreatePayload): Promise<{ detail: string }> =>
+    apiClient.post(`/api/resources/${slug}/feedback/`, data),
+
+  // My resources (user-specific lists)
+  getMyInProgressResources: (): Promise<UserResourceProgress[]> =>
+    apiClient.get('/api/resources/my/progress/'),
+
+  getMyBookmarkedResources: (): Promise<UserResourceProgress[]> =>
+    apiClient.get('/api/resources/my/bookmarks/'),
+
+  // -------------------------------------------------------------------------
+  // Admin-only endpoints (categories, resources, collections, hotlines)
+  // These will 403 for non-admin users.
+  // -------------------------------------------------------------------------
+  admin: {
+    // Categories
+    createCategory: (data: ResourceCategoryCreate): Promise<ResourceCategory> =>
+      apiClient.post('/api/resources/admin/categories/', data),
+
+    updateCategory: (id: string, data: Partial<ResourceCategoryCreate>): Promise<ResourceCategory> =>
+      apiClient.patch(`/api/resources/admin/categories/${id}/`, data),
+
+    deleteCategory: (id: string): Promise<void> =>
+      apiClient.delete(`/api/resources/admin/categories/${id}/`),
+
+    // Resources
+    createResource: (data: Partial<ResourceDetail>): Promise<ResourceDetail> =>
+      apiClient.post('/api/resources/admin/resources/', data),
+
+    updateResource: (id: string, data: Partial<ResourceDetail>): Promise<ResourceDetail> =>
+      apiClient.patch(`/api/resources/admin/resources/${id}/`, data),
+
+    deleteResource: (id: string, hard?: boolean): Promise<void> =>
+      apiClient.delete(buildUrl(`/api/resources/admin/resources/${id}/`, { hard })),
+
+    publishResource: (id: string): Promise<{ detail: string }> =>
+      apiClient.post(`/api/resources/admin/resources/${id}/publish/`, {}),
+
+    unpublishResource: (id: string): Promise<{ detail: string }> =>
+      apiClient.post(`/api/resources/admin/resources/${id}/unpublish/`, {}),
+
+    // Collections
+    getCollections: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<ResourceCollection>> =>
+      apiClient.get(buildUrl('/api/resources/admin/collections/', params)),
+
+    createCollection: (data: ResourceCollectionCreate): Promise<ResourceCollection> =>
+      apiClient.post('/api/resources/admin/collections/', data),
+
+    addResourceToCollection: (collectionSlug: string, data: AddToCollectionPayload): Promise<{ detail: string }> =>
+      apiClient.post(`/api/resources/admin/collections/${collectionSlug}/add/`, data),
+
+    removeResourceFromCollection: (collectionSlug: string, resourceId: string): Promise<{ detail: string }> =>
+      apiClient.post(`/api/resources/admin/collections/${collectionSlug}/remove/`, { resource_id: resourceId }),
+
+    // Crisis Hotlines
+    getHotlines: (params?: { page?: number; page_size?: number; country_code?: string }): Promise<PaginatedResponse<CrisisHotline>> =>
+      apiClient.get(buildUrl('/api/resources/admin/hotlines/', params)),
+
+    createHotline: (data: Omit<CrisisHotline, 'id' | 'created_at' | 'updated_at'>): Promise<CrisisHotline> =>
+      apiClient.post('/api/resources/admin/hotlines/', data),
+
+    updateHotline: (id: string, data: Partial<CrisisHotline>): Promise<CrisisHotline> =>
+      apiClient.patch(`/api/resources/admin/hotlines/${id}/`, data),
+
+    deleteHotline: (id: string): Promise<void> =>
+      apiClient.delete(`/api/resources/admin/hotlines/${id}/`),
+
+    // Dashboard summary
+    getDashboardSummary: (): Promise<ResourceDashboardSummary> =>
+      apiClient.get('/api/resources/admin/dashboard/'),
+  },
+};
+
+===== ./rooms.ts =====
+// src/api/rooms.ts
+// REST API client for rooms, messages, receipts, and call sessions.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// Types (same as before)
+export type ReceiptStatus = 'sent' | 'delivered' | 'read';
+export type RoomStatus = 'pending' | 'active' | 'idle' | 'closed' | 'suspended';
+export type MessageType = 'text' | 'image' | 'file' | 'audio' | 'system' | 'call';
+export type CallType = 'audio' | 'video';
+export type CallStatus = 'ringing' | 'active' | 'ended' | 'missed' | 'declined' | 'failed';
+export type SignalType = 'offer' | 'answer' | 'ice' | 'reconnect';
+
+export interface MessageReceipt {
+  user_id: string;
+  status: ReceiptStatus;
+  updated_at: string;
+}
+
+export interface Message {
+  id: string;
+  room_id: string;
+  sender_id: string | null;
+  message_type: MessageType;
+  content: string;
+  media_url?: string;
+  media_mime?: string;
+  media_size?: number;
+  client_id?: string;
+  is_deleted: boolean;
+  is_edited: boolean;
+  created_at: string;
+  edited_at: string | null;
+  receipts?: MessageReceipt[];
+}
+
+export interface MessageHistoryItem {
+  id: string;
+  sender_id: string | null;
+  message_type: MessageType;
+  content: string;
+  media_url?: string;
+  media_mime?: string;
+  media_size?: number;
+  client_id?: string;
+  is_deleted: boolean;
+  is_edited: boolean;
+  created_at: string;
+  edited_at: string | null;
+  my_receipt: ReceiptStatus | null;
+}
+
+export interface Room {
+  id: string;
+  room_id: string;
+  client_id: string;
+  peer_id: string;
+  status: RoomStatus;
+  opened_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+  client_connected: boolean;
+  peer_connected: boolean;
+  message_count: number;
+  session_duration_seconds: number;
+  unread_count: number;
+}
+
+export interface CallSignal {
+  id: string;
+  sender_id: string | null;
+  signal_type: SignalType;
+  payload: any;
+  created_at: string;
+}
+
+export interface CallSession {
+  id: string;
+  room_id: string;
+  initiator_id: string | null;
+  call_type: CallType;
+  status: CallStatus;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  duration_seconds: number;
+  signals?: CallSignal[];
+}
+
+// Helper to build URL with query params
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+export const roomsApi = {
+  getRoom: (roomId: string): Promise<Room> =>
+    apiClient.get(`/api/rooms/${roomId}/`),
+
+  getUserRooms: (params?: { page?: number; page_size?: number; status?: RoomStatus }): Promise<PaginatedResponse<Room>> =>
+    apiClient.get(buildUrl('/api/rooms/', params)),
+
+  getMessageHistory: (
+    roomId: string,
+    params?: { page?: number; page_size?: number; before?: string }
+  ): Promise<PaginatedResponse<MessageHistoryItem>> =>
+    apiClient.get(buildUrl(`/api/rooms/${roomId}/messages/`, params)),
+
+  getMessage: (roomId: string, messageId: string): Promise<Message> =>
+    apiClient.get(`/api/rooms/${roomId}/messages/${messageId}/`),
+
+  getMessageReceipts: (roomId: string, messageId: string): Promise<MessageReceipt[]> =>
+    apiClient.get(`/api/rooms/${roomId}/messages/${messageId}/receipts/`),
+
+  markMessagesRead: (roomId: string, messageIds: string[]): Promise<{ updated: string[] }> =>
+    apiClient.post(`/api/rooms/${roomId}/read/`, { message_ids: messageIds }),
+
+  getRoomCalls: (roomId: string, params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<CallSession>> =>
+    apiClient.get(buildUrl(`/api/rooms/${roomId}/calls/`, params)),
+
+  getCallSession: (roomId: string, callId: string): Promise<CallSession> =>
+    apiClient.get(`/api/rooms/${roomId}/calls/${callId}/`),
+
+  getCallSignals: (roomId: string, callId: string): Promise<CallSignal[]> =>
+    apiClient.get(`/api/rooms/${roomId}/calls/${callId}/signals/`),
+
+  leaveRoom: (roomId: string): Promise<{ detail: string }> =>
+    apiClient.post(`/api/rooms/${roomId}/leave/`),
+
+  getUnreadCounts: (): Promise<{ total: number; rooms: Record<string, number> }> =>
+    apiClient.get('/api/rooms/unread/'),
+};
+
+===== ./triage.ts =====
+// src/api/triage.ts
+// REST API client for triage module: assessments, safety plans, wellbeing, pathways, flags, etc.
+// All endpoints require authentication. Staff-only endpoints are documented.
+
+import { apiClient } from './client';
+import { PaginatedResponse } from '../types';
+
+// ============================================================================
+// Types (aligned with triage serializers)
+// ============================================================================
+
+export type RiskLevel = 'none' | 'low' | 'medium' | 'high' | 'critical';
+export type TriggerSource = 'chat_message' | 'journal_entry' | 'mood_log' | 'moderator' | 'scheduled';
+export type ResolutionStatus = 'open' | 'routed' | 'resolved';
+export type EscalationStatus = 'pending' | 'acknowledged' | 'resolved';
+export type FollowUpStatus = 'pending' | 'in_progress' | 'completed' | 'overdue';
+export type PathwayStepStatus = 'pending' | 'in_progress' | 'completed' | 'skipped';
+export type FlagType = 'harassment' | 'self_harm' | 'suicide' | 'abuse' | 'spam' | 'other';
+
+// TriageAssessment
+export interface TriageAssessment {
+  id: string;
+  user: string;
+  triggered_by: string | null;
+  trigger_source: TriggerSource;
+  text_snippet?: string;
+  mood_score?: number | null;
+  energy_level?: number | null;
+  algorithmic_risk: RiskLevel;
+  algorithmic_severity: number;
+  confidence_score: number;
+  risk_factors: string[];
+  overridden_risk?: RiskLevel | null;
+  overridden_severity?: number | null;
+  override_reason?: string;
+  overridden_by?: string | null;
+  resolution_status: ResolutionStatus;
+  resolution_note?: string;
+  soft_deleted_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// SafetyPlan & version
+export interface SafetyPlanVersion {
+  id: string;
+  plan: string;
+  version_number: number;
+  created_by: string;
+  warning_signs: string;
+  coping_strategies: string;
+  people_places: string;
+  professionals: string;
+  environment_safety: string;
+  reasons_to_live: string;
+  approved: boolean;
+  notes: string;
+  created_at: string;
+}
+
+export interface SafetyPlan {
+  id: string;
+  user: string;
+  active_version: SafetyPlanVersion | null;
+  is_archived: boolean;
+  created_at: string;
+}
+
+export interface EmergencyContact {
+  id: string;
+  user: string;
+  name: string;
+  phone: string;
+  relationship: string;
+  is_primary: boolean;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrisisEvent {
+  id: string;
+  user: string;
+  assessment: string | null;
+  event_type: 'crisis_detected' | 'self_harm_risk' | 'suicide_risk' | 'emergency_contacted' | 'safety_plan_activated' | 'user_panic' | 'moderator_escalated';
+  risk_level_at_time: RiskLevel;
+  description: string;
+  action_taken: string;
+  external_ref: string;
+  occurred_at: string;
+  created_at: string;
+}
+
+export interface IntakeAssessment {
+  id: string;
+  user: string;
+  conducted_by: string;
+  data: any;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface RoutingDecision {
+  id: string;
+  assessment: string;
+  recommended_action: string;
+  recommended_owner: string | null;
+  routing_reason: string;
+  metadata: any;
+  created_at: string;
+}
+
+export interface EscalationRule {
+  id: string;
+  name: string;
+  condition: string;
+  action: string;
+  priority: number;
+  is_active: boolean;
+}
+
+export interface SafetyCheck {
+  id: string;
+  user: string;
+  room_id?: string;
+  message_id?: string;
+  text_checked: string;
+  result: string;
+  risk_level: RiskLevel;
+  created_at: string;
+}
+
+export interface Intervention {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  content: string;
+  is_active: boolean;
+  intervention_type?: string;
+}
+
+export interface PathwayStep {
+  id: string;
+  pathway: string;
+  order: number;
+  intervention: string | null;
+  status: PathwayStepStatus;
+  due_at: string | null;
+  completed_at: string | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Pathway {
+  id: string;
+  user: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  started_at: string;
+  completed_at: string | null;
+  created_by: string;
+  steps: PathwayStep[];
+}
+
+export interface WellbeingProfile {
+  user: string;
+  current_mood_score: number | null;
+  mood_trend: 'improving' | 'stable' | 'declining' | null;
+  average_sleep_hours: number | null;
+  energy_level: number | null;
+  stress_level: number | null;
+  risk_level: RiskLevel;
+  last_assessment_at: string | null;
+  last_journal_entry_at: string | null;
+  last_session_at: string | null;
+  crisis_count_7d: number;
+  crisis_count_30d: number;
+  needs_reassessment: boolean;
+  updated_at: string;
+}
+
+export interface ConversationFlag {
+  id: string;
+  user: string;
+  raised_by: string;
+  resolved_by: string | null;
+  flag_type: FlagType;
+  reason: string;
+  message_id?: string;
+  room_id?: string;
+  is_resolved: boolean;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModerationEscalation {
+  id: string;
+  assessment: string | null;
+  crisis_event: string | null;
+  status: EscalationStatus;
+  priority: string;
+  assigned_to: string | null;
+  moderator: string | null;
+  notes: string;
+  acknowledged_at?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+}
+
+export interface FollowUpTask {
+  id: string;
+  user: string;
+  assessment: string | null;
+  title: string;
+  description: string;
+  due_date: string;
+  status: FollowUpStatus;
+  assigned_to: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MoodUpdateResponse {
+  profile: WellbeingProfile;
+  recommendations: Intervention[];
+  risk_level: string;
+  message: string;
+}
+
+// ============================================================================
+// Helper to build query string
+// ============================================================================
+function buildUrl(base: string, params?: Record<string, any>): string {
+  if (!params) return base;
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      searchParams.append(key, String(value));
+    }
+  });
+  const queryString = searchParams.toString();
+  return queryString ? `${base}?${queryString}` : base;
+}
+
+// ============================================================================
+// API Client
+// ============================================================================
+
+export const triageApi = {
+  // -------------------------------------------------------------------------
+  // Triage Assessments
+  // -------------------------------------------------------------------------
+  getAssessments: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<TriageAssessment>> =>
+    apiClient.get(buildUrl('/api/triage/assessments/', params)),
+
+  getMyAssessments: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<TriageAssessment>> =>
+    apiClient.get(buildUrl('/api/triage/assessments/my_assessments/', params)),
+
+  getAssessment: (id: string): Promise<TriageAssessment> =>
+    apiClient.get(`/api/triage/assessments/${id}/`),
+
+  createAssessment: (data: { user: string; text_snippet?: string; mood_score?: number; energy_level?: number; trigger_source?: TriggerSource }): Promise<TriageAssessment> =>
+    apiClient.post('/api/triage/assessments/', data),
+
+  overrideAssessment: (id: string, risk?: RiskLevel, severity?: number, reason?: string): Promise<TriageAssessment> =>
+    apiClient.post(`/api/triage/assessments/${id}/override/`, { risk, severity, reason }),
+
+  resolveAssessment: (id: string, resolutionStatus: 'resolved' | 'routed', note?: string): Promise<TriageAssessment> =>
+    apiClient.post(`/api/triage/assessments/${id}/resolve/`, { status: resolutionStatus, note }),
+
+  getAssessmentRouting: (id: string): Promise<RoutingDecision> =>
+    apiClient.get(`/api/triage/assessments/${id}/routing/`),
+
+  getAssessmentRecommendations: (id: string): Promise<Intervention[]> =>
+    apiClient.get(`/api/triage/assessments/${id}/recommendations/`),
+
+  // -------------------------------------------------------------------------
+  // Intake Assessments
+  // -------------------------------------------------------------------------
+  getIntakes: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<IntakeAssessment>> =>
+    apiClient.get(buildUrl('/api/triage/intake/', params)),
+
+  createIntake: (data: any): Promise<IntakeAssessment> =>
+    apiClient.post('/api/triage/intake/', data),
+
+  // -------------------------------------------------------------------------
+  // Safety Checks
+  // -------------------------------------------------------------------------
+  getSafetyChecks: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<SafetyCheck>> =>
+    apiClient.get(buildUrl('/api/triage/safety-checks/', params)),
+
+  createSafetyCheck: (data: { user: string; room_id?: string; message_id?: string; text_checked: string }): Promise<SafetyCheck> =>
+    apiClient.post('/api/triage/safety-checks/', data),
+
+  // -------------------------------------------------------------------------
+  // Safety Plans
+  // -------------------------------------------------------------------------
+  getSafetyPlans: (params?: { page?: number; page_size?: number }): Promise<PaginatedResponse<SafetyPlan>> =>
+    apiClient.get(buildUrl('/api/triage/safety-plans/', params)),
+
+  getSafetyPlan: (id: string): Promise<SafetyPlan> =>
+    apiClient.get(`/api/triage/safety-plans/${id}/`),
+
+  createSafetyPlan: (data: { user: string; warning_signs?: string; coping_strategies?: string; people_places?: string; professionals?: string; environment_safety?: string; reasons_to_live?: string }): Promise<SafetyPlan> =>
+    apiClient.post('/api/triage/safety-plans/', data),
+
+  addSafetyPlanVersion: (planId: string, versionData: { warning_signs?: string; coping_strategies?: string; people_places?: string; professionals?: string; environment_safety?: string; reasons_to_live?: string }): Promise<SafetyPlan> =>
+    apiClient.post(`/api/triage/safety-plans/${planId}/new_version/`, versionData),
+
+  archiveSafetyPlan: (planId: string): Promise<{ status: string }> =>
+    apiClient.post(`/api/triage/safety-plans/${planId}/archive/`),
+
+  getSafetyPlanVersions: (planId: string): Promise<SafetyPlanVersion[]> =>
+    apiClient.get(`/api/triage/safety-plans/${planId}/versions/`),
+
+  // -------------------------------------------------------------------------
+  // Escalations
+  // -------------------------------------------------------------------------
+  getEscalations: (params?: { page?: number; page_size?: number; status?: EscalationStatus }): Promise<PaginatedResponse<ModerationEscalation>> =>
+    apiClient.get(buildUrl('/api/triage/escalations/', params)),
+
+  acknowledgeEscalation: (id: string): Promise<ModerationEscalation> =>
+    apiClient.post(`/api/triage/escalations/${id}/acknowledge/`),
+
+  resolveEscalation: (id: string, notes?: string): Promise<ModerationEscalation> =>
+    apiClient.post(`/api/triage/escalations/${id}/resolve/`, { notes }),
+
+  // -------------------------------------------------------------------------
+  // Follow-up Tasks
+  // -------------------------------------------------------------------------
+  getFollowUpTasks: (params?: { page?: number; page_size?: number; status?: FollowUpStatus }): Promise<PaginatedResponse<FollowUpTask>> =>
+    apiClient.get(buildUrl('/api/triage/follow-up-tasks/', params)),
+
+  completeFollowUpTask: (id: string, notes?: string): Promise<FollowUpTask> =>
+    apiClient.post(`/api/triage/follow-up-tasks/${id}/complete/`, { notes }),
+
+  // -------------------------------------------------------------------------
+  // Routing Decisions
+  // -------------------------------------------------------------------------
+  getRoutingDecisions: (params?: { page?: number; page_size?: number; assessment?: string }): Promise<PaginatedResponse<RoutingDecision>> =>
+    apiClient.get(buildUrl('/api/triage/routing-decisions/', params)),
+
+  // -------------------------------------------------------------------------
+  // Escalation Rules (admin only)
+  // -------------------------------------------------------------------------
+  getEscalationRules: (): Promise<EscalationRule[]> =>
+    apiClient.get('/api/triage/escalation-rules/'),
+
+  createEscalationRule: (data: Partial<EscalationRule>): Promise<EscalationRule> =>
+    apiClient.post('/api/triage/escalation-rules/', data),
+
+  updateEscalationRule: (id: string, data: Partial<EscalationRule>): Promise<EscalationRule> =>
+    apiClient.patch(`/api/triage/escalation-rules/${id}/`, data),
+
+  deleteEscalationRule: (id: string): Promise<void> =>
+    apiClient.delete(`/api/triage/escalation-rules/${id}/`),
+
+  // -------------------------------------------------------------------------
+  // Pathways
+  // -------------------------------------------------------------------------
+  getPathways: (params?: { page?: number; page_size?: number; is_active?: boolean }): Promise<PaginatedResponse<Pathway>> =>
+    apiClient.get(buildUrl('/api/triage/pathways/', params)),
+
+  getPathway: (id: string): Promise<Pathway> =>
+    apiClient.get(`/api/triage/pathways/${id}/`),
+
+  createPathway: (data: { user: string; name: string; description?: string }): Promise<Pathway> =>
+    apiClient.post('/api/triage/pathways/', data),
+
+  addPathwayStep: (pathwayId: string, interventionId: string): Promise<Pathway> =>
+    apiClient.post(`/api/triage/pathways/${pathwayId}/add_step/`, { intervention_id: interventionId }),
+
+  completePathwayStep: (pathwayId: string, stepId: string): Promise<{ status: string }> =>
+    apiClient.post(`/api/triage/pathways/${pathwayId}/step/${stepId}/complete/`),
+
+  skipPathwayStep: (pathwayId: string, stepId: string): Promise<{ status: string }> =>
+    apiClient.post(`/api/triage/pathways/${pathwayId}/skip_step/`, { step_id: stepId }),
+
+  completePathway: (pathwayId: string): Promise<Pathway> =>
+    apiClient.post(`/api/triage/pathways/${pathwayId}/complete_pathway/`),
+
+  // -------------------------------------------------------------------------
+  // Wellbeing Profile
+  // -------------------------------------------------------------------------
+  getMyWellbeingProfile: (): Promise<WellbeingProfile> =>
+    apiClient.get('/api/triage/wellbeing/my_profile/'),
+
+  getWellbeingProfile: (userId: string): Promise<WellbeingProfile> =>
+    apiClient.get(`/api/triage/wellbeing/${userId}/`),
+
+  triggerReassessment: (profileId: string): Promise<{ status: string }> =>
+    apiClient.post(`/api/triage/wellbeing/${profileId}/trigger_reassessment/`),
+
+  updateWellbeingMood: (mood_score: number, energy_level: number, stress_level: number): Promise<MoodUpdateResponse> =>
+    apiClient.post('/api/triage/wellbeing/mood/', { mood_score, energy_level, stress_level }),
+
+  updateWellbeingSleep: (average_sleep_hours: number): Promise<WellbeingProfile> =>
+    apiClient.post('/api/triage/wellbeing/sleep/', { average_sleep_hours }),
+
+  // -------------------------------------------------------------------------
+  // Conversation Flags
+  // -------------------------------------------------------------------------
+  getFlags: (params?: { page?: number; page_size?: number; resolved?: boolean }): Promise<PaginatedResponse<ConversationFlag>> =>
+    apiClient.get(buildUrl('/api/triage/flags/', params)),
+
+  createFlag: (data: { user: string; flag_type: FlagType; reason: string; message_id?: string; room_id?: string }): Promise<ConversationFlag> =>
+    apiClient.post('/api/triage/flags/', data),
+
+  resolveFlag: (flagId: string): Promise<ConversationFlag> =>
+    apiClient.post(`/api/triage/flags/${flagId}/resolve/`),
+
+  // -------------------------------------------------------------------------
+  // Crisis Events
+  // -------------------------------------------------------------------------
+  getCrisisEvents: (params?: { page?: number; page_size?: number; user?: string }): Promise<PaginatedResponse<CrisisEvent>> =>
+    apiClient.get(buildUrl('/api/triage/crisis-events/', params)),
+
+  // -------------------------------------------------------------------------
+  // Emergency Contacts
+  // -------------------------------------------------------------------------
+  getEmergencyContacts: (): Promise<EmergencyContact[]> =>
+    apiClient.get('/api/triage/emergency-contacts/'),
+
+  addEmergencyContact: (data: Omit<EmergencyContact, 'id' | 'user' | 'created_at' | 'updated_at'>): Promise<EmergencyContact> =>
+    apiClient.post('/api/triage/emergency-contacts/', data),
+
+  createEmergencyContact: (data: Omit<EmergencyContact, 'id' | 'user' | 'created_at' | 'updated_at'>): Promise<EmergencyContact> =>
+    apiClient.post('/api/triage/emergency-contacts/', data),
+
+  updateEmergencyContact: (id: string, data: Partial<EmergencyContact>): Promise<EmergencyContact> =>
+    apiClient.patch(`/api/triage/emergency-contacts/${id}/`, data),
+
+  deleteEmergencyContact: (id: string): Promise<void> =>
+    apiClient.delete(`/api/triage/emergency-contacts/${id}/`),
+
+  setPrimaryContact: (id: string): Promise<EmergencyContact> =>
+    apiClient.post(`/api/triage/emergency-contacts/${id}/set_primary/`, {}),
+
+  setPrimaryEmergencyContact: (id: string): Promise<EmergencyContact> =>
+    apiClient.post(`/api/triage/emergency-contacts/${id}/set_primary/`, {}),
+};
+

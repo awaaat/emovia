@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verify your email</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }
+    .header { text-align: center; padding: 20px 0; border-bottom: 1px solid #eee; }
+    .logo { font-size: 24px; font-weight: bold; color: #e8a04a; }
+    .content { padding: 30px 0; }
+    .button { display: inline-block; padding: 12px 24px; background: #e8a04a; color: white; text-decoration: none; border-radius: 4px; margin: 20px 0; }
+    .footer { text-align: center; padding: 20px 0; border-top: 1px solid #eee; font-size: 12px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span class="logo">emovia.health</span>
+  </div>
+  <div class="content">
+    <h2>Verify your email address</h2>
+    <p>Hi {{ user.first_name|default:user.email }},</p>
+    <p>Thanks for signing up for Emovia. Please verify your email address by clicking the button below:</p>
+    <p style="text-align: center;">
+      <a href="{{ verification_link }}" class="button">Verify Email</a>
+    </p>
+    <p>Or copy this link: <a href="{{ verification_link }}">{{ verification_link }}</a></p>
+    <p>This link will expire in 3 days.</p>
+    <p>If you didn't create an account, you can safely ignore this email.</p>
+  </div>
+  <div class="footer">
+    <p>© 2025 Emovia Health. All rights reserved.</p>
+    <p>Emotional support when you need it most</p>
+  </div>
+</body>
+</html>

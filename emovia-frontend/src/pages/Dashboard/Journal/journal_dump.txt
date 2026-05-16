@@ -1,0 +1,2037 @@
+-e 
+
+===== ./Journal.module.css =====
+
+/* src/pages/Dashboard/Journal/Journal.module.css */
+/* Emovia — cream/rose, Lora headings, DM Sans body, small radii */
+
+/* ===== Tokens ===== */
+:root {
+  --rose: #c44569;
+  --rose-dark: #9b2d4e;
+  --rose-light: #fef0f4;
+  --rose-border: #f0c8d4;
+  --cream: #fefcf8;
+  --cream-border: #f0e6d8;
+  --ink: #1a1a2e;
+  --ink-mid: #2d2d44;
+  --ink-muted: #4a4a6a;
+  --ink-faint: #6c6c8a;
+  --white: #ffffff;
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.04);
+  --shadow-md: 0 4px 16px rgba(0,0,0,0.06);
+  --radius: 6px;
+  --radius-sm: 4px;
+}
+
+/* ===== Base containers ===== */
+.container,
+.entryContainer,
+.statsContainer {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+  font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--cream);
+  min-height: 100vh;
+  color: var(--ink);
+}
+
+/* ===== Page headers ===== */
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+  margin-bottom: 1.75rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--cream-border);
+}
+.header h1 {
+  font-family: 'Lora', Georgia, serif;
+  font-size: 1.9rem;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  margin: 0 0 0.2rem;
+  line-height: 1.2;
+}
+.header p {
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.entryHeader,
+.statsHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.75rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--cream-border);
+  flex-wrap: wrap;
+}
+.statsHeader h1 {
+  font-family: 'Lora', Georgia, serif;
+  font-size: 1.9rem;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+/* ===== Buttons — base ===== */
+button, a.newEntryBtn, a.startBtn {
+  font-family: 'DM Sans', sans-serif;
+}
+
+.backBtn {
+  background: none;
+  border: none;
+  color: var(--rose);
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-sm);
+  transition: background 0.15s;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.backBtn:hover { background: var(--rose-light); }
+
+.newEntryBtn,
+.startBtn {
+  background: var(--rose);
+  border: none;
+  padding: 0.55rem 1.2rem;
+  border-radius: var(--radius-sm);
+  color: white;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+  text-decoration: none;
+  display: inline-block;
+  white-space: nowrap;
+}
+.newEntryBtn:hover,
+.startBtn:hover {
+  background: var(--rose-dark);
+  transform: translateY(-1px);
+}
+
+.saveBtn,
+.submitMoodBtn {
+  background: var(--rose);
+  border: none;
+  padding: 0.6rem 1.4rem;
+  border-radius: var(--radius-sm);
+  color: white;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+.saveBtn:hover:not(:disabled),
+.submitMoodBtn:hover:not(:disabled) {
+  background: var(--rose-dark);
+  transform: translateY(-1px);
+}
+.saveBtn:disabled,
+.submitMoodBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cancelBtn {
+  background: transparent;
+  border: 1px solid var(--cream-border);
+  padding: 0.6rem 1.2rem;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.cancelBtn:hover {
+  border-color: var(--rose-border);
+  background: var(--rose-light);
+  color: var(--rose);
+}
+
+.requestAiBtn {
+  background: transparent;
+  border: 1px solid var(--rose-border);
+  color: var(--rose);
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.requestAiBtn:hover { background: var(--rose-light); }
+
+.loadMoreBtn {
+  background: transparent;
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+  width: 100%;
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.loadMoreBtn:hover:not(:disabled) {
+  background: var(--rose-light);
+  border-color: var(--rose-border);
+  color: var(--rose);
+}
+
+.clearFiltersBtn {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-sm);
+  color: #dc2626;
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 500;
+  transition: background 0.15s;
+}
+.clearFiltersBtn:hover { background: #fee2e2; }
+
+/* ===== Entry action buttons (View / Edit / Delete) ===== */
+.viewBtn,
+.editBtn,
+.deleteBtn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 0.25rem 0.65rem;
+  border-radius: var(--radius-sm);
+  transition: background 0.15s;
+  text-decoration: none;
+  display: inline-block;
+}
+.viewBtn { color: var(--rose); }
+.viewBtn:hover { background: var(--rose-light); }
+.editBtn { color: #b45309; }
+.editBtn:hover { background: #fef3c7; }
+.deleteBtn { color: #b91c1c; }
+.deleteBtn:hover { background: #fef2f2; }
+
+/* ===== Stats row (journal list page) ===== */
+.statsRow,
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.5rem;
+}
+.statCard {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius);
+  padding: 1rem 0.9rem;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 0.15s;
+}
+.statCard:hover { box-shadow: var(--shadow-md); }
+.statValue {
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--rose);
+  line-height: 1;
+}
+.statLabel {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  margin-top: 0.35rem;
+  font-weight: 500;
+}
+.statSub {
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+  margin-top: 0.2rem;
+}
+
+/* ===== Search bar ===== */
+.searchBar {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+.searchInputWrapper {
+  flex: 1;
+  position: relative;
+  min-width: 200px;
+}
+.searchIcon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+.searchInput {
+  width: 100%;
+  padding: 0.6rem 1rem 0.6rem 2.2rem;
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-family: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.searchInput::placeholder { color: var(--ink-faint); }
+.searchInput:focus {
+  outline: none;
+  border-color: var(--rose);
+  box-shadow: 0 0 0 3px rgba(196,69,105,0.08);
+}
+.filterToggle {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 1rem;
+  cursor: pointer;
+  color: var(--ink-muted);
+  font-size: 0.83rem;
+  font-weight: 500;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.filterToggle:hover {
+  background: var(--rose-light);
+  border-color: var(--rose-border);
+  color: var(--rose);
+}
+
+/* ===== Filter panel ===== */
+.filterPanel {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius);
+  padding: 1rem 1.2rem;
+  margin-bottom: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-end;
+  box-shadow: var(--shadow-sm);
+}
+.filterGroup {
+  flex: 1;
+  min-width: 130px;
+}
+.filterGroup label {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  margin-bottom: 0.3rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.filterGroup select,
+.filterGroup input[type="date"] {
+  width: 100%;
+  background: var(--cream);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.65rem;
+  color: var(--ink);
+  font-size: 0.83rem;
+  font-family: inherit;
+  transition: border-color 0.15s;
+}
+.filterGroup select:focus,
+.filterGroup input[type="date"]:focus {
+  outline: none;
+  border-color: var(--rose);
+}
+
+/* ===== Entry list ===== */
+.entriesList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.entryCard {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.2rem;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+  box-shadow: var(--shadow-sm);
+}
+.entryCard:hover {
+  transform: translateX(2px);
+  border-color: var(--rose-border);
+  box-shadow: var(--shadow-md);
+}
+.entryCard .entryHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.entryCard .entryHeader h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 0.25rem;
+  line-height: 1.3;
+}
+.entryMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+}
+.entryActions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+/* ===== Tags ===== */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+}
+.tag {
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 0.2rem 0.55rem;
+  border-radius: 3px;
+  background: var(--rose-light);
+  color: var(--rose);
+  display: inline-block;
+  cursor: default;
+  transition: background 0.15s;
+}
+/* When used as a button in tag selector */
+button.tag {
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: var(--cream);
+  border-color: var(--cream-border);
+  color: var(--ink-muted);
+}
+button.tag:hover {
+  border-color: var(--rose-border);
+  color: var(--rose);
+  background: var(--rose-light);
+}
+.tagSelected {
+  background: var(--rose) !important;
+  border-color: var(--rose) !important;
+  color: white !important;
+}
+
+.aiBadge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 500;
+  background: var(--rose-light);
+  padding: 0.2rem 0.6rem;
+  border-radius: 3px;
+  color: var(--rose);
+  margin-top: 0.5rem;
+}
+
+/* ===== Empty state ===== */
+.emptyState {
+  text-align: center;
+  padding: 3rem 1.5rem;
+  background: var(--white);
+  border-radius: var(--radius);
+  border: 1px dashed var(--cream-border);
+}
+.emptyIcon {
+  font-size: 2.5rem;
+  margin-bottom: 0.75rem;
+  opacity: 0.45;
+}
+.emptyState h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 0.5rem;
+}
+.emptyState p {
+  color: var(--ink-faint);
+  font-size: 0.85rem;
+  margin: 0 0 1.25rem;
+}
+
+/* ===== Single entry view ===== */
+.entryView h1 {
+  font-family: 'Lora', serif;
+  font-size: 1.75rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 0.5rem;
+  line-height: 1.3;
+}
+.entryView .entryMeta {
+  margin-bottom: 1rem;
+}
+.entryBody {
+  line-height: 1.75;
+  color: var(--ink-mid);
+  margin: 1.5rem 0;
+  font-size: 0.95rem;
+}
+.entryBody p {
+  margin: 0 0 0.75rem;
+}
+.entryBody p:last-child { margin-bottom: 0; }
+
+.aiReflection {
+  background: var(--rose-light);
+  border-left: 3px solid var(--rose);
+  padding: 1rem 1.2rem;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  margin: 1.5rem 0;
+}
+.aiReflection h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--rose);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.aiReflection p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-mid);
+  line-height: 1.65;
+}
+.aiPending {
+  display: inline-block;
+  margin-top: 1rem;
+  font-size: 0.8rem;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid #fde68a;
+}
+
+/* ===== Entry form ===== */
+.entryForm {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+.titleInput {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--ink);
+  font-family: 'Lora', serif;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.titleInput::placeholder { color: var(--ink-faint); font-weight: 400; }
+.titleInput:focus {
+  outline: none;
+  border-color: var(--rose);
+  box-shadow: 0 0 0 3px rgba(196,69,105,0.08);
+}
+.bodyInput {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 1rem;
+  font-size: 0.93rem;
+  color: var(--ink-mid);
+  font-family: inherit;
+  line-height: 1.6;
+  resize: vertical;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.bodyInput::placeholder { color: var(--ink-faint); }
+.bodyInput:focus {
+  outline: none;
+  border-color: var(--rose);
+  box-shadow: 0 0 0 3px rgba(196,69,105,0.08);
+}
+
+.moodSection {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius);
+}
+.moodSection label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.moodSection input[type="range"] {
+  flex: 1;
+  min-width: 80px;
+  max-width: 180px;
+  accent-color: var(--rose);
+  cursor: pointer;
+}
+.moodSection span {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--rose);
+  min-width: 16px;
+}
+
+.tagSection label {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  display: block;
+  font-size: 0.8rem;
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tagList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.formActions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: flex-end;
+  padding-top: 0.5rem;
+}
+
+/* ===== Stats page sections ===== */
+.section {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius);
+  padding: 1.4rem 1.5rem;
+  margin-bottom: 1.25rem;
+  box-shadow: var(--shadow-sm);
+}
+.section h2 {
+  font-family: 'Lora', serif;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 1.1rem;
+}
+.writingCalendar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.calendarDay {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--cream);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.calendarDay.weekend { background: #fef2f2; color: #b91c1c; }
+.calendarDay.hasEntry {
+  background: var(--rose-light);
+  border-color: var(--rose-border);
+  color: var(--rose);
+  font-weight: 700;
+}
+
+.topTags { display: flex; flex-direction: column; gap: 0.65rem; }
+.tagStat { display: flex; align-items: center; gap: 0.65rem; }
+.tagName { min-width: 110px; font-size: 0.85rem; color: var(--ink-mid); font-weight: 500; }
+.tagCount { font-size: 0.72rem; color: var(--ink-faint); min-width: 60px; }
+.tagBar {
+  flex: 1;
+  height: 5px;
+  background: var(--rose-light);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.tagBarFill {
+  height: 100%;
+  background: var(--rose);
+  border-radius: 3px;
+}
+
+.chartHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.chartHeader h2 { margin: 0; }
+.timeRangeButtons { display: flex; gap: 0.4rem; }
+.rangeBtn {
+  background: transparent;
+  border: 1px solid var(--cream-border);
+  padding: 0.28rem 0.75rem;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  transition: all 0.15s;
+}
+.rangeBtn.active,
+.rangeBtn:hover {
+  background: var(--rose);
+  border-color: var(--rose);
+  color: white;
+}
+
+.chartContainer {
+  display: flex;
+  gap: 0.5rem;
+  height: 180px;
+}
+.chartYAxis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+  width: 24px;
+  text-align: right;
+  padding-bottom: 20px;
+}
+.chartBars {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+}
+.chartBarWrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  justify-content: flex-end;
+  gap: 3px;
+}
+.chartBar {
+  width: 100%;
+  background: var(--rose);
+  border-radius: 3px 3px 0 0;
+  min-height: 2px;
+  transition: height 0.25s ease;
+  opacity: 0.85;
+}
+.chartLabel {
+  font-size: 0.6rem;
+  transform: rotate(-45deg);
+  white-space: nowrap;
+  color: var(--ink-faint);
+  line-height: 1;
+}
+
+.moodAverageCard {
+  background: var(--rose-light);
+  border: 1px solid var(--rose-border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+.moodAverageCard strong {
+  font-size: 1.4rem;
+  color: var(--rose);
+  font-weight: 700;
+}
+
+/* ===== Mood tracker ===== */
+.moodInputCard {
+  background: var(--white);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  margin-bottom: 1.75rem;
+  box-shadow: var(--shadow-sm);
+}
+.moodInputCard h2 {
+  font-family: 'Lora', serif;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 1.2rem;
+}
+.moodButtonsGrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+.moodButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.55rem 0.3rem;
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  background: var(--cream);
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.1s, background 0.15s;
+  font-family: inherit;
+}
+.moodButton:hover {
+  transform: translateY(-1px);
+  border-color: var(--rose-border);
+  background: var(--rose-light);
+}
+.moodButtonSelected {
+  border-color: var(--rose) !important;
+  background: var(--rose-light) !important;
+}
+.moodScore {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--rose);
+  line-height: 1;
+}
+.moodLabel {
+  font-size: 0.6rem;
+  color: var(--ink-muted);
+  text-align: center;
+  line-height: 1.2;
+}
+
+.moodFormRow {
+  display: flex;
+  gap: 1.2rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+.formGroupSmall { flex: 1; min-width: 120px; }
+.formGroupSmall label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  display: block;
+  margin-bottom: 0.3rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.formGroupSmall input[type="range"] {
+  width: 100%;
+  accent-color: var(--rose);
+  cursor: pointer;
+}
+.formGroupSmall select {
+  width: 100%;
+  background: var(--cream);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.65rem;
+  color: var(--ink);
+  font-size: 0.83rem;
+  font-family: inherit;
+}
+.formGroupSmall select:focus { outline: none; border-color: var(--rose); }
+
+.formGroup { display: flex; flex-direction: column; gap: 0.3rem; }
+.formGroup label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.noteInput {
+  background: var(--cream);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.8rem;
+  color: var(--ink-mid);
+  font-size: 0.85rem;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.5;
+  transition: border-color 0.15s;
+}
+.noteInput:focus { outline: none; border-color: var(--rose); }
+
+.moodSection.moodHistorySection { margin-top: 2rem; }
+.moodHistorySection { margin-top: 2rem; }
+.moodHistorySection h2 {
+  font-family: 'Lora', serif;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 1rem;
+}
+
+.moodChart {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  height: 180px;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+.moodBarWrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 44px;
+  height: 100%;
+  justify-content: flex-end;
+}
+.moodBar {
+  width: 28px;
+  border-radius: 3px 3px 0 0;
+  transition: height 0.25s ease;
+  min-height: 2px;
+}
+.moodDate {
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+}
+
+.moodDateGroup { margin-bottom: 1.1rem; }
+.moodDateHeader {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--rose);
+  margin-bottom: 0.5rem;
+  padding-left: 0.6rem;
+  border-left: 3px solid var(--rose);
+}
+.moodLogItem {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  background: var(--cream);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.8rem;
+}
+.moodLogTime { color: var(--ink-faint); min-width: 65px; font-size: 0.72rem; }
+.moodLogScore {
+  padding: 0.15rem 0.5rem;
+  border-radius: 3px;
+  font-weight: 700;
+  font-size: 0.78rem;
+  color: white;
+}
+.moodLogLabel { font-weight: 500; color: var(--ink-mid); }
+.moodLogEnergy { color: #b45309; font-size: 0.72rem; }
+.moodLogContext { color: var(--ink-faint); font-size: 0.72rem; }
+.moodLogNote {
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+  font-style: italic;
+  width: 100%;
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--cream-border);
+  margin-top: 0.2rem;
+}
+
+/* ===== Loading / misc ===== */
+.loadingSpinner {
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--cream-border);
+  border-top-color: var(--rose);
+  border-radius: 50%;
+  animation: spin 0.65s linear infinite;
+  margin: 3rem auto;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.notFound {
+  text-align: center;
+  padding: 3rem;
+  color: var(--ink-faint);
+  font-size: 0.9rem;
+}
+
+/* ===== Responsive ===== */
+@media (max-width: 600px) {
+  .container, .entryContainer, .statsContainer { padding: 1rem 1rem 3rem; }
+  .header, .entryHeader, .statsHeader { flex-direction: column; align-items: flex-start; }
+  .statsRow, .statsGrid { grid-template-columns: repeat(2, 1fr); }
+  .moodButtonsGrid { grid-template-columns: repeat(3, 1fr); }
+  .chartLabel { font-size: 0.52rem; transform: rotate(-60deg); }
+  .calendarDay { width: 26px; height: 26px; font-size: 0.68rem; }
+  .formActions { flex-direction: column; }
+  .formActions button { width: 100%; }
+  .moodLogItem { flex-direction: column; align-items: flex-start; }
+  .entryActions { flex-wrap: wrap; }
+}-e 
+
+===== ./JournalEntry.tsx =====
+
+// src/pages/Dashboard/Journal/JournalEntry.tsx
+// Single journal entry: view, edit, delete, mood logs, tags, AI reflection.
+
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { journalApi, JournalEntryDetail, JournalEntryUpdate, JournalTag } from '../../../api/journal';
+import Toast from '../../../components/common/Toast/Toast';
+import styles from './Journal.module.css';
+
+type EntryMode = 'view' | 'edit' | 'new';
+
+const JournalEntryPage: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+
+  const isNew = !id || id === 'new';  // FIXED: undefined id means new entry
+
+  const [mode, setMode] = useState<EntryMode>(isNew ? 'new' : 'view');
+  const [entry, setEntry] = useState<JournalEntryDetail | null>(null);
+  const [loading, setLoading] = useState(!isNew);
+  const [saving, setSaving] = useState(false);
+  const [requestingAI, setRequestingAI] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [availableTags, setAvailableTags] = useState<JournalTag[]>([]);
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [moodScore, setMoodScore] = useState<number | null>(null);
+  const [moodLabel, setMoodLabel] = useState<string>('');
+  const [energyLevel, setEnergyLevel] = useState<number | null>(null);
+
+  // Form fields for edit/new
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [promptId, setPromptId] = useState<string | null>(null);
+  const [linkedSessionId, setLinkedSessionId] = useState<string | null>(null);
+
+  // Fetch entry if viewing/editing an existing entry
+  useEffect(() => {
+    if (isNew || !id) return;
+    const loadEntry = async () => {
+      setLoading(true);
+      try {
+        const data = await journalApi.getEntry(id);
+        setEntry(data);
+        setTitle(data.title || '');
+        setBody(data.body);
+        setSelectedTagIds(data.tags.map(t => t.id));
+        if (data.mood_logs.length > 0) {
+          const latestMood = data.mood_logs[0];
+          setMoodScore(latestMood.mood_score);
+          setMoodLabel(latestMood.mood_label);
+          setEnergyLevel(latestMood.energy_level);
+        }
+        setPromptId(data.prompt?.id || null);
+        setLinkedSessionId(data.linked_session_id);
+      } catch (err) {
+        console.error('Failed to load entry:', err);
+        setToast({ message: 'Failed to load journal entry', type: 'error' });
+      } finally {
+        setLoading(false);
+      }
+    };
+    loadEntry();
+  }, [id, isNew]);
+
+  // Fetch tags — no param needed, backend defaults to non-archived
+  useEffect(() => {
+    const loadTags = async () => {
+      try {
+        const tags = await journalApi.getTags();
+        setAvailableTags(Array.isArray(tags) ? tags : []);
+      } catch (err) {
+        console.error('Failed to load tags:', err);
+      }
+    };
+    loadTags();
+  }, []);
+
+  const handleSave = async () => {
+    if (!body.trim()) {
+      setToast({ message: 'Entry body cannot be empty', type: 'error' });
+      return;
+    }
+    setSaving(true);
+    try {
+      if (mode === 'new') {
+        const newEntry = await journalApi.createEntry({
+          title: title.trim() || undefined,
+          body: body.trim(),
+          tag_ids: selectedTagIds,
+          mood_score: moodScore || undefined,
+          mood_label: (moodLabel as any) || undefined,
+          energy_level: energyLevel || undefined,
+          prompt_id: promptId || undefined,
+          linked_session_id: linkedSessionId || undefined,
+        });
+        setToast({ message: 'Entry created successfully', type: 'success' });
+        navigate(`/dashboard/journal/${newEntry.id}`);
+      } else if (mode === 'edit' && entry) {
+        const updateData: JournalEntryUpdate = {};
+        if (title !== entry.title) updateData.title = title;
+        if (body !== entry.body) updateData.body = body;
+        if (JSON.stringify(selectedTagIds) !== JSON.stringify(entry.tags.map(t => t.id))) updateData.tag_ids = selectedTagIds;
+        if (moodScore !== (entry.mood_logs[0]?.mood_score || null)) updateData.mood_score = moodScore;
+        if (moodLabel !== (entry.mood_logs[0]?.mood_label || '')) updateData.mood_label = moodLabel as any;
+        if (energyLevel !== (entry.mood_logs[0]?.energy_level || null)) updateData.energy_level = energyLevel;
+        if (Object.keys(updateData).length > 0) {
+          const updated = await journalApi.updateEntry(entry.id, updateData);
+          setEntry(updated);
+          setTitle(updated.title);
+          setBody(updated.body);
+          setToast({ message: 'Entry updated', type: 'success' });
+        } else {
+          setToast({ message: 'No changes to save', type: 'info' });
+        }
+        setMode('view');
+      }
+    } catch (err: any) {
+      setToast({ message: err.message || 'Save failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRequestAIReflection = async () => {
+    if (!entry) return;
+    setRequestingAI(true);
+    try {
+      await journalApi.requestAiReflection(entry.id);
+      setToast({ message: 'AI reflection requested. It will appear shortly.', type: 'success' });
+      setTimeout(async () => {
+        try {
+          const updated = await journalApi.getEntry(entry.id);
+          setEntry(updated);
+        } catch (err) {
+          console.error('Failed to refresh entry after AI request:', err);
+        }
+      }, 3000);
+    } catch (err) {
+      setToast({ message: 'Failed to request AI reflection', type: 'error' });
+    } finally {
+      setRequestingAI(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!entry || !window.confirm('Delete this entry permanently?')) return;
+    try {
+      await journalApi.deleteEntry(entry.id);
+      setToast({ message: 'Entry deleted', type: 'success' });
+      navigate('/dashboard/journal');
+    } catch (err) {
+      setToast({ message: 'Delete failed', type: 'error' });
+    }
+  };
+
+  const toggleTag = (tagId: string) => {
+    setSelectedTagIds(prev =>
+      prev.includes(tagId) ? prev.filter(i => i !== tagId) : [...prev, tagId]
+    );
+  };
+
+  // Only show spinner when loading an existing entry
+  if (loading) return <div className={styles.loadingSpinner} />;
+
+  // New entry mode
+  if (mode === 'new') {
+    return (
+      <div className={styles.entryContainer}>
+        {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+        <div className={styles.entryHeader}>
+          <button onClick={() => navigate('/dashboard/journal')} className={styles.backBtn}>← Back</button>
+          <h1>New Journal Entry</h1>
+        </div>
+        <div className={styles.entryForm}>
+          <input
+            type="text"
+            placeholder="Title (optional)"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className={styles.titleInput}
+          />
+          <div className={styles.moodSection}>
+            <label>Mood (1-10)</label>
+            <input type="range" min="1" max="10" value={moodScore || 5} onChange={(e) => setMoodScore(parseInt(e.target.value))} />
+            <span>{moodScore || 5}</span>
+            <label>Energy (1-10)</label>
+            <input type="range" min="1" max="10" value={energyLevel || 5} onChange={(e) => setEnergyLevel(parseInt(e.target.value))} />
+          </div>
+          <div className={styles.tagSection}>
+            <label>Tags</label>
+            <div className={styles.tagList}>
+              {availableTags.map(tag => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  className={`${styles.tag} ${selectedTagIds.includes(tag.id) ? styles.tagSelected : ''}`}
+                  onClick={() => toggleTag(tag.id)}
+                >
+                  {tag.name}
+                </button>
+              ))}
+            </div>
+          </div>
+          <textarea
+            placeholder="What's on your mind?"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            className={styles.bodyInput}
+            rows={12}
+          />
+          <div className={styles.formActions}>
+            <button onClick={() => navigate('/dashboard/journal')} className={styles.cancelBtn}>Cancel</button>
+            <button onClick={handleSave} disabled={saving} className={styles.saveBtn}>
+              {saving ? 'Saving...' : 'Save Entry'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // View mode – if no entry, show not found
+  if (!entry) return <div className={styles.notFound}>Entry not found</div>;
+
+  if (mode === 'view') {
+    return (
+      <div className={styles.entryContainer}>
+        {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+        <div className={styles.entryHeader}>
+          <button onClick={() => navigate('/dashboard/journal')} className={styles.backBtn}>← Back</button>
+          <div className={styles.entryActions}>
+            <button onClick={() => setMode('edit')} className={styles.editBtn}>Edit</button>
+            <button onClick={handleDelete} className={styles.deleteBtn}>Delete</button>
+          </div>
+        </div>
+        <div className={styles.entryView}>
+          <h1>{entry.title || 'Untitled'}</h1>
+          <div className={styles.entryMeta}>
+            <span>{new Date(entry.written_at).toLocaleString()}</span>
+            <span>{entry.word_count} words</span>
+            {entry.mood_logs.length > 0 && <span>Mood: {entry.mood_logs[0].mood_score}/10</span>}
+          </div>
+          <div className={styles.tags}>
+            {entry.tags.map(tag => (
+              <span key={tag.id} className={styles.tag} style={{ backgroundColor: tag.color_hex + '20', color: tag.color_hex }}>
+                {tag.name}
+              </span>
+            ))}
+          </div>
+          <div className={styles.entryBody}>
+            {entry.body.split('\n').map((p, i) => <p key={i}>{p}</p>)}
+          </div>
+          {entry.ai_reflection && (
+            <div className={styles.aiReflection}>
+              <h3>✨ AI Reflection</h3>
+              <p>{entry.ai_reflection}</p>
+            </div>
+          )}
+          {!entry.has_reflection && entry.ai_reflection_requested === false && (
+            <button onClick={handleRequestAIReflection} disabled={requestingAI} className={styles.requestAiBtn}>
+              {requestingAI ? 'Requesting...' : '✨ Request AI Reflection'}
+            </button>
+          )}
+          {entry.ai_reflection_requested && !entry.has_reflection && (
+            <div className={styles.aiPending}>AI reflection requested – generating...</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Edit mode
+  return (
+    <div className={styles.entryContainer}>
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+      <div className={styles.entryHeader}>
+        <button onClick={() => setMode('view')} className={styles.backBtn}>← Cancel</button>
+        <h1>Edit Entry</h1>
+      </div>
+      <div className={styles.entryForm}>
+        <input
+          type="text"
+          placeholder="Title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          className={styles.titleInput}
+        />
+        <div className={styles.moodSection}>
+          <label>Mood (1-10)</label>
+          <input type="range" min="1" max="10" value={moodScore || 5} onChange={(e) => setMoodScore(parseInt(e.target.value))} />
+          <span>{moodScore || 5}</span>
+          <label>Energy (1-10)</label>
+          <input type="range" min="1" max="10" value={energyLevel || 5} onChange={(e) => setEnergyLevel(parseInt(e.target.value))} />
+        </div>
+        <div className={styles.tagSection}>
+          <label>Tags</label>
+          <div className={styles.tagList}>
+            {availableTags.map(tag => (
+              <button
+                key={tag.id}
+                type="button"
+                className={`${styles.tag} ${selectedTagIds.includes(tag.id) ? styles.tagSelected : ''}`}
+                onClick={() => toggleTag(tag.id)}
+              >
+                {tag.name}
+              </button>
+            ))}
+          </div>
+        </div>
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          className={styles.bodyInput}
+          rows={12}
+        />
+        <div className={styles.formActions}>
+          <button onClick={() => setMode('view')} className={styles.cancelBtn}>Cancel</button>
+          <button onClick={handleSave} disabled={saving} className={styles.saveBtn}>
+            {saving ? 'Saving...' : 'Save Changes'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default JournalEntryPage;-e 
+
+===== ./MoodTracker.tsx =====
+
+// src/pages/Dashboard/Journal/MoodTracker.tsx
+// Standalone mood logging page – log mood without creating a journal entry.
+// Shows mood history and trends.
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { journalApi, MoodLog, MoodLogCreate, MoodTrend } from '../../../api/journal';
+import Toast from '../../../components/common/Toast/Toast';
+import styles from './Journal.module.css';
+
+type MoodContext = 'morning' | 'afternoon' | 'evening' | 'after_session' | 'after_journaling' | 'random';
+
+const MOOD_LABELS: { [key: number]: string } = {
+  1: 'Overwhelmed', 2: 'Very low', 3: 'Low', 4: 'Unsettled', 5: 'Neutral',
+  6: 'Okay', 7: 'Decent', 8: 'Good', 9: 'Great', 10: 'Thriving',
+};
+
+const MOOD_COLORS: { [key: number]: string } = {
+  1: '#9e3b3b', 2: '#c75e5e', 3: '#e0896a', 4: '#f0b27a', 5: '#e3c9a0',
+  6: '#b8d9a6', 7: '#8bc48a', 8: '#5fa87b', 9: '#4a8f6f', 10: '#3a6b5e',
+};
+
+const MoodTrackerPage: React.FC = () => {
+  const [moodLogs, setMoodLogs] = useState<MoodLog[]>([]);
+  const [trend, setTrend] = useState<MoodTrend[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [selectedMood, setSelectedMood] = useState<number | null>(null);
+  const [energyLevel, setEnergyLevel] = useState<number | null>(null);
+  const [context, setContext] = useState<MoodContext>('random');
+  const [note, setNote] = useState('');
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [logs, trendData] = await Promise.all([
+        journalApi.getMoodLogs({ page_size: 30 }),
+        journalApi.getMoodTrend({ start_date: getLast30Days(), end_date: getToday() }),
+      ]);
+      setMoodLogs(logs.results);
+      setTrend(trendData);
+    } catch (err) {
+      console.error('Failed to load mood data:', err);
+      setToast({ message: 'Failed to load mood history', type: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const getToday = () => new Date().toISOString().split('T')[0];
+  const getLast30Days = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return d.toISOString().split('T')[0];
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedMood === null) {
+      setToast({ message: 'Please select a mood', type: 'error' });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const payload: MoodLogCreate = {
+        mood_score: selectedMood,
+        mood_label: MOOD_LABELS[selectedMood] as any,
+        energy_level: energyLevel || undefined,
+        context: context as unknown as any,
+        note: note.trim() || undefined,
+      };
+      await journalApi.createMoodLog(payload);
+      setToast({ message: 'Mood logged successfully', type: 'success' });
+      setSelectedMood(null);
+      setEnergyLevel(null);
+      setContext('random');
+      setNote('');
+      loadData(); // refresh
+    } catch (err: any) {
+      setToast({ message: err.message || 'Failed to log mood', type: 'error' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Prepare chart data for last 14 days
+  const trendData = trend.slice(-14);
+  const maxMood = Math.max(...trendData.map(t => t.avg_score), 5);
+
+  // Group logs by date for history list
+  const groupedLogs = moodLogs.reduce((acc, log) => {
+    const date = new Date(log.logged_at).toLocaleDateString();
+    if (!acc[date]) acc[date] = [];
+    acc[date].push(log);
+    return acc;
+  }, {} as Record<string, MoodLog[]>);
+
+  if (loading) return <div className={styles.loadingSpinner} />;
+
+  return (
+    <div className={styles.statsContainer}>
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+      
+      <div className={styles.statsHeader}>
+        <button onClick={() => window.history.back()} className={styles.backBtn}>← Back</button>
+        <h1>Mood Tracker</h1>
+      </div>
+
+      {/* Mood input form */}
+      <div className={styles.moodInputCard}>
+        <h2>How are you feeling right now?</h2>
+        <div className={styles.moodButtonsGrid}>
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(score => (
+            <button
+              key={score}
+              onClick={() => setSelectedMood(score)}
+              className={`${styles.moodButton} ${selectedMood === score ? styles.moodButtonSelected : ''}`}
+              style={{ backgroundColor: selectedMood === score ? MOOD_COLORS[score] : 'rgba(255,255,255,0.05)' }}
+            >
+              <span className={styles.moodScore}>{score}</span>
+              <span className={styles.moodLabel}>{MOOD_LABELS[score]}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className={styles.moodFormRow}>
+          <div className={styles.formGroupSmall}>
+            <label>Energy level (1-10)</label>
+            <input
+              type="range"
+              min="1"
+              max="10"
+              value={energyLevel || 5}
+              onChange={(e) => setEnergyLevel(parseInt(e.target.value))}
+            />
+            <span>{energyLevel || 5}</span>
+          </div>
+          <div className={styles.formGroupSmall}>
+            <label>Context</label>
+            <select value={context} onChange={(e) => setContext(e.target.value as MoodContext)}>
+              <option value="morning">Morning check-in</option>
+              <option value="afternoon">Afternoon check-in</option>
+              <option value="evening">Evening check-in</option>
+              <option value="after_session">After a session</option>
+              <option value="after_journaling">After journaling</option>
+              <option value="random">Random</option>
+            </select>
+          </div>
+        </div>
+
+        <div className={styles.formGroup}>
+          <label>Optional note</label>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="What's influencing your mood?"
+            rows={2}
+            className={styles.noteInput}
+          />
+        </div>
+
+        <button onClick={handleSubmit} disabled={submitting || selectedMood === null} className={styles.submitMoodBtn}>
+          {submitting ? 'Logging...' : 'Log Mood'}
+        </button>
+      </div>
+
+      {/* Mood trend chart */}
+      {trendData.length > 0 && (
+        <div className={styles.moodSection}>
+          <h2>14-Day Mood Trend</h2>
+          <div className={styles.moodChart}>
+            {trendData.map(day => (
+              <div key={day.date} className={styles.moodBarWrapper}>
+                <div className={styles.moodBar} style={{ height: `${(day.avg_score / maxMood) * 100}%`, backgroundColor: MOOD_COLORS[Math.round(day.avg_score)] }} />
+                <span className={styles.moodDate}>{new Date(day.date).getDate()}</span>
+                <span className={styles.moodScore}>{day.avg_score.toFixed(1)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Mood history list */}
+      <div className={styles.moodHistorySection}>
+        <h2>Recent Mood Logs</h2>
+        {Object.keys(groupedLogs).length === 0 ? (
+          <div className={styles.emptyState}>No mood logs yet. Log your first mood above.</div>
+        ) : (
+          Object.entries(groupedLogs).map(([date, logs]) => (
+            <div key={date} className={styles.moodDateGroup}>
+              <div className={styles.moodDateHeader}>{date}</div>
+              {logs.map(log => (
+                <div key={log.id} className={styles.moodLogItem}>
+                  <div className={styles.moodLogTime}>{new Date(log.logged_at).toLocaleTimeString()}</div>
+                  <div className={styles.moodLogScore} style={{ backgroundColor: MOOD_COLORS[log.mood_score] }}>
+                    {log.mood_score}/10
+                  </div>
+                  <div className={styles.moodLogLabel}>{log.mood_label}</div>
+                  {log.energy_level && <div className={styles.moodLogEnergy}>⚡ {log.energy_level}</div>}
+                  <div className={styles.moodLogContext}>📍 {log.context}</div>
+                  {log.note && <div className={styles.moodLogNote}>"{log.note}"</div>}
+                </div>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default MoodTrackerPage;-e 
+
+===== ./Journal.tsx =====
+
+// src/pages/Dashboard/Journal/Journal.tsx
+// Journal entry list page – shows all entries with filtering, search, streak info, and create button.
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { journalApi, JournalEntryListItem, EntryFilterParams } from '../../../api/journal';
+import { useAuth } from '../../../contexts/AuthContext';
+import Toast from '../../../components/common/Toast/Toast';
+import styles from './Journal.module.css';
+
+const JournalPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const [entries, setEntries] = useState<JournalEntryListItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [totalCount, setTotalCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [streak, setStreak] = useState<{ current: number; longest: number; goal: number } | null>(null);
+  const [stats, setStats] = useState<{ totalEntries: number; totalWords: number; averageWords: number } | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const [availableTags, setAvailableTags] = useState<{ id: string; name: string }[]>([]);
+  const [selectedTagId, setSelectedTagId] = useState<string>('');
+  const [dateRange, setDateRange] = useState<{ start: string; end: string }>({ start: '', end: '' });
+
+  // Fetch streak and stats on mount
+  useEffect(() => {
+    const loadMeta = async () => {
+      try {
+        const [streakData, statsData] = await Promise.all([
+          journalApi.getStreak(),
+          journalApi.getStats(),
+        ]);
+        setStreak({
+          current: streakData.current_streak ?? 0,
+          longest: streakData.longest_streak ?? 0,
+          goal: streakData.streak_goal ?? 7,
+        });
+        setStats({
+          totalEntries: statsData.total_entries ?? 0,
+          totalWords: statsData.total_words ?? 0,
+          averageWords: statsData.average_words ?? 0,
+        });
+      } catch (err) {
+        console.error('Failed to load journal meta:', err);
+      }
+    };
+    loadMeta();
+  }, []);
+
+  // Fetch tags for filter
+  useEffect(() => {
+    const loadTags = async () => {
+      try {
+        const tags = await journalApi.getTags();
+        setAvailableTags(Array.isArray(tags) ? tags : []);
+      } catch (err) {
+        console.error('Failed to load tags:', err);
+      }
+    };
+    loadTags();
+  }, []);
+
+  const fetchEntries = useCallback(async (reset = false) => {
+    if (reset) setPage(1);
+    setLoading(true);
+    try {
+      const params: EntryFilterParams = {
+        page: reset ? 1 : page,
+        page_size: 20,
+        search: searchQuery || undefined,
+        tag_id: selectedTagId || undefined,
+        start_date: dateRange.start || undefined,
+        end_date: dateRange.end || undefined,
+      };
+      const response = await journalApi.getEntries(params);
+      // Normalise each entry so tags/mood are always safe to iterate
+      const normalised = (response.results ?? []).map(normaliseEntry);
+      if (reset) {
+        setEntries(normalised);
+      } else {
+        setEntries(prev => [...prev, ...normalised]);
+      }
+      setTotalCount(response.count ?? 0);
+      setHasMore(!!response.next);
+    } catch (err) {
+      console.error('Failed to fetch entries:', err);
+      setToast({ message: 'Failed to load journal entries', type: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  }, [page, searchQuery, selectedTagId, dateRange]);
+
+  useEffect(() => {
+    fetchEntries(true);
+  }, [searchQuery, selectedTagId, dateRange]);
+
+  // Load more when page increments
+  useEffect(() => {
+    if (page > 1) {
+      fetchEntries();
+    }
+  }, [page]);
+
+  const loadMore = () => {
+    if (hasMore && !loading) {
+      setPage(prev => prev + 1);
+    }
+  };
+
+  const handleDeleteEntry = async (id: string) => {
+    if (!window.confirm('Delete this journal entry? This action cannot be undone.')) return;
+    try {
+      await journalApi.deleteEntry(id);
+      setEntries(prev => prev.filter(e => e.id !== id));
+      setToast({ message: 'Entry deleted', type: 'success' });
+      // Refresh streak and stats
+      const [streakData, statsData] = await Promise.all([
+        journalApi.getStreak(),
+        journalApi.getStats(),
+      ]);
+      setStreak({
+        current: streakData.current_streak ?? 0,
+        longest: streakData.longest_streak ?? 0,
+        goal: streakData.streak_goal ?? 7,
+      });
+      setStats({
+        totalEntries: statsData.total_entries ?? 0,
+        totalWords: statsData.total_words ?? 0,
+        averageWords: statsData.average_words ?? 0,
+      });
+    } catch (err) {
+      setToast({ message: 'Failed to delete entry', type: 'error' });
+    }
+  };
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setSelectedTagId('');
+    setDateRange({ start: '', end: '' });
+    setShowFilters(false);
+  };
+
+  return (
+    <div className={styles.container}>
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+
+      {/* Header */}
+      <div className={styles.header}>
+        <div>
+          <h1>Journal</h1>
+          <p>Your private space for reflection</p>
+        </div>
+        <Link to="/dashboard/journal/new" className={styles.newEntryBtn}>
+          + Write New Entry
+        </Link>
+      </div>
+
+      {/* Streak and stats cards */}
+      <div className={styles.statsRow}>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{streak?.current ?? 0}</div>
+          <div className={styles.statLabel}>Day streak</div>
+          <div className={styles.statSub}>Goal: {streak?.goal ?? 7}</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.totalEntries ?? 0}</div>
+          <div className={styles.statLabel}>Total entries</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{(stats?.totalWords ?? 0).toLocaleString()}</div>
+          <div className={styles.statLabel}>Words written</div>
+        </div>
+      </div>
+
+      {/* Search and filters bar */}
+      <div className={styles.searchBar}>
+        <div className={styles.searchInputWrapper}>
+          <span className={styles.searchIcon}>🔍</span>
+          <input
+            type="text"
+            placeholder="Search entries..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className={styles.searchInput}
+          />
+        </div>
+        <button onClick={() => setShowFilters(!showFilters)} className={styles.filterToggle}>
+          {showFilters ? 'Hide filters' : 'Show filters'} ⚙️
+        </button>
+      </div>
+
+      {showFilters && (
+        <div className={styles.filterPanel}>
+          <div className={styles.filterGroup}>
+            <label>Tag</label>
+            <select value={selectedTagId} onChange={(e) => setSelectedTagId(e.target.value)}>
+              <option value="">All tags</option>
+              {availableTags.map(tag => (
+                <option key={tag.id} value={tag.id}>{tag.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className={styles.filterGroup}>
+            <label>From date</label>
+            <input type="date" value={dateRange.start} onChange={(e) => setDateRange(prev => ({ ...prev, start: e.target.value }))} />
+          </div>
+          <div className={styles.filterGroup}>
+            <label>To date</label>
+            <input type="date" value={dateRange.end} onChange={(e) => setDateRange(prev => ({ ...prev, end: e.target.value }))} />
+          </div>
+          <button onClick={clearFilters} className={styles.clearFiltersBtn}>Clear filters</button>
+        </div>
+      )}
+
+      {/* Entry list */}
+      <div className={styles.entriesList}>
+        {entries.length === 0 && !loading ? (
+          <div className={styles.emptyState}>
+            <div className={styles.emptyIcon}>📖</div>
+            <h3>No journal entries yet</h3>
+            <p>Write your first entry to start your reflection journey.</p>
+            <Link to="/dashboard/journal/new" className={styles.startBtn}>Write first entry</Link>
+          </div>
+        ) : (
+          entries.map(entry => (
+            <div key={entry.id} className={styles.entryCard}>
+              <div className={styles.entryHeader}>
+                <div>
+                  <h3>{entry.title || 'Untitled'}</h3>
+                  <div className={styles.entryMeta}>
+                    <span>{new Date(entry.written_at).toLocaleDateString()}</span>
+                    <span>{entry.word_count ?? 0} words</span>
+                    {entry.mood && <span>😊 {entry.mood.mood_score}/10</span>}
+                  </div>
+                </div>
+                <div className={styles.entryActions}>
+                  <Link to={`/dashboard/journal/${entry.id}`} className={styles.viewBtn}>View</Link>
+                  <Link to={`/dashboard/journal/${entry.id}/edit`} className={styles.editBtn}>Edit</Link>
+                  <button onClick={() => handleDeleteEntry(entry.id)} className={styles.deleteBtn}>Delete</button>
+                </div>
+              </div>
+              {/* tags is guaranteed to be an array after normaliseEntry */}
+              {entry.tags.length > 0 && (
+                <div className={styles.tags}>
+                  {entry.tags.map(tag => (
+                    <span
+                      key={tag.id}
+                      className={styles.tag}
+                      style={{ backgroundColor: (tag.color_hex ?? '#888') + '20', color: tag.color_hex ?? '#888' }}
+                    >
+                      {tag.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {entry.has_reflection && <div className={styles.aiBadge}>✨ AI reflection available</div>}
+            </div>
+          ))
+        )}
+
+        {loading && (
+          <div className={styles.loadingSpinner} />
+        )}
+
+        {hasMore && !loading && (
+          <button onClick={loadMore} className={styles.loadMoreBtn}>
+            Load more entries
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Normalise a raw API entry so every field the template touches is safe.
+// The API occasionally returns null instead of [] for array fields.
+// ---------------------------------------------------------------------------
+function normaliseEntry(entry: JournalEntryListItem): JournalEntryListItem {
+  return {
+    ...entry,
+    title: entry.title ?? '',
+    word_count: entry.word_count ?? 0,
+    tags: Array.isArray(entry.tags) ? entry.tags : [],
+    mood: entry.mood ?? null,
+    has_reflection: entry.has_reflection ?? false,
+    linked_session_id: entry.linked_session_id ?? null,
+  };
+}
+
+export default JournalPage;-e 
+
+===== ./JournalStats.tsx =====
+
+// src/pages/Dashboard/Journal/JournalStats.tsx
+// Journal statistics page: charts, trends, writing frequency, mood history.
+
+import React, { useState, useEffect } from 'react';
+import { journalApi, JournalStats as StatsType, MoodTrend } from '../../../api/journal';
+import Toast from '../../../components/common/Toast/Toast';
+import styles from './Journal.module.css';
+
+const JournalStatsPage: React.FC = () => {
+  const [stats, setStats] = useState<StatsType | null>(null);
+  const [moodTrends, setMoodTrends] = useState<MoodTrend[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [timeRange, setTimeRange] = useState<'week' | 'month' | 'year'>('month');
+
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        const [statsData, trendsData] = await Promise.all([
+          journalApi.getStats(),
+          journalApi.getMoodTrend(),
+        ]);
+        setStats(statsData);
+        setMoodTrends(trendsData);
+      } catch (err) {
+        console.error('Failed to load journal stats:', err);
+        setToast({ message: 'Failed to load statistics', type: 'error' });
+      } finally {
+        setLoading(false);
+      }
+    };
+    loadData();
+  }, []);
+
+  // Filter mood trends by time range
+  const getFilteredTrends = () => {
+    const now = new Date();
+    let cutoff = new Date();
+    if (timeRange === 'week') cutoff.setDate(now.getDate() - 7);
+    else if (timeRange === 'month') cutoff.setDate(now.getDate() - 30);
+    else cutoff.setFullYear(now.getFullYear() - 1);
+    return moodTrends.filter(t => new Date(t.date) >= cutoff);
+  };
+
+  if (loading) return <div className={styles.loadingSpinner} />;
+
+  const filteredTrends = getFilteredTrends();
+  const maxMood = Math.max(...filteredTrends.map(t => t.avg_score), 5);
+  const minMood = Math.min(...filteredTrends.map(t => t.avg_score), 5);
+
+  return (
+    <div className={styles.statsContainer}>
+      {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
+      
+      <div className={styles.header}>
+        <h1>Journal Statistics</h1>
+        <p>Your writing habits and mood trends</p>
+      </div>
+
+      {/* Summary cards */}
+      <div className={styles.statsGrid}>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.total_entries || 0}</div>
+          <div className={styles.statLabel}>Total Entries</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.total_words?.toLocaleString() || 0}</div>
+          <div className={styles.statLabel}>Total Words</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.average_words?.toFixed(0) || 0}</div>
+          <div className={styles.statLabel}>Avg Words/Entry</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.current_streak || 0}</div>
+          <div className={styles.statLabel}>Current Streak</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.longest_streak || 0}</div>
+          <div className={styles.statLabel}>Longest Streak</div>
+        </div>
+        <div className={styles.statCard}>
+          <div className={styles.statValue}>{stats?.entries_this_month || 0}</div>
+          <div className={styles.statLabel}>This Month</div>
+        </div>
+      </div>
+
+      {/* Writing days heatmap / calendar */}
+      <div className={styles.section}>
+        <h2>Writing Activity</h2>
+        <div className={styles.writingDays}>
+          {stats?.writing_days && stats.writing_days.length > 0 ? (
+            <div className={styles.writingCalendar}>
+              {stats.writing_days.slice(-90).map((day, i) => {
+                const date = new Date(day);
+                const isWeekend = date.getDay() === 0 || date.getDay() === 6;
+                return (
+                  <div key={i} className={`${styles.calendarDay} ${isWeekend ? styles.weekend : ''}`} title={day}>
+                    {date.getDate()}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p>No writing activity yet</p>
+          )}
+        </div>
+      </div>
+
+      {/* Top tags */}
+      <div className={styles.section}>
+        <h2>Top Tags</h2>
+        <div className={styles.topTags}>
+          {stats?.top_tags && stats.top_tags.length > 0 ? (
+            stats.top_tags.map(tag => (
+              <div key={tag.tag_name} className={styles.tagStat}>
+                <span className={styles.tagName}>{tag.tag_name}</span>
+                <span className={styles.tagCount}>{tag.count} entries</span>
+                <div className={styles.tagBar} style={{ width: `${Math.min(100, (tag.count / stats.total_entries) * 100)}%` }} />
+              </div>
+            ))
+          ) : (
+            <p>No tags used yet</p>
+          )}
+        </div>
+      </div>
+
+      {/* Mood trend chart */}
+      <div className={styles.section}>
+        <div className={styles.chartHeader}>
+          <h2>Mood Trend</h2>
+          <div className={styles.timeRangeButtons}>
+            <button className={`${styles.rangeBtn} ${timeRange === 'week' ? styles.active : ''}`} onClick={() => setTimeRange('week')}>Week</button>
+            <button className={`${styles.rangeBtn} ${timeRange === 'month' ? styles.active : ''}`} onClick={() => setTimeRange('month')}>Month</button>
+            <button className={`${styles.rangeBtn} ${timeRange === 'year' ? styles.active : ''}`} onClick={() => setTimeRange('year')}>Year</button>
+          </div>
+        </div>
+        {filteredTrends.length === 0 ? (
+          <p>Not enough mood data to show trend</p>
+        ) : (
+          <div className={styles.chartContainer}>
+            <div className={styles.chartYAxis}>
+              <span>10</span>
+              <span>5</span>
+              <span>1</span>
+            </div>
+            <div className={styles.chartBars}>
+              {filteredTrends.map((trend, idx) => {
+                const height = ((trend.avg_score - 1) / 9) * 100;
+                return (
+                  <div key={idx} className={styles.chartBarWrapper} title={`${trend.date}: ${trend.avg_score.toFixed(1)} (${trend.log_count} logs)`}>
+                    <div className={styles.chartBar} style={{ height: `${height}%` }} />
+                    <div className={styles.chartLabel}>{new Date(trend.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Mood average */}
+      {stats?.mood_average_7d && (
+        <div className={styles.moodAverageCard}>
+          <span>7-day average mood</span>
+          <strong>{stats.mood_average_7d.toFixed(1)}/10</strong>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default JournalStatsPage;

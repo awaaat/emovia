@@ -1,0 +1,4028 @@
+-e 
+
+===== ./serializers/__init__.py =====
+
+from .serializers import (
+    TriageAssessmentSerializer,
+    CrisisEventSerializer,
+    SafetyPlanVersionSerializer,
+    SafetyPlanSerializer,
+    IntakeAssessmentSerializer,
+    RoutingDecisionSerializer,
+    EscalationRuleSerializer,
+    SafetyCheckSerializer,
+    InterventionSerializer,
+    PathwayStepSerializer,
+    PathwaySerializer,
+    WellbeingProfileSerializer,
+    ConversationFlagSerializer,
+    ModerationEscalationSerializer,
+    FollowUpTaskSerializer,
+    EmergencyContactSerializer,
+)
+__all__ = [
+    'TriageAssessmentSerializer',
+    'CrisisEventSerializer',
+    'SafetyPlanVersionSerializer',
+    'SafetyPlanSerializer',
+    'IntakeAssessmentSerializer',
+    'RoutingDecisionSerializer',
+    'EscalationRuleSerializer',
+    'SafetyCheckSerializer',
+    'InterventionSerializer',
+    'PathwayStepSerializer',
+    'PathwaySerializer',
+    'WellbeingProfileSerializer',
+    'ConversationFlagSerializer',
+    'ModerationEscalationSerializer',
+    'FollowUpTaskSerializer',
+    'EmergencyContactSerializer',
+]-e 
+
+===== ./serializers/serializers.py =====
+
+from rest_framework import serializers
+from triage.models import (
+    TriageAssessment, SafetyPlan, SafetyPlanVersion, CrisisEvent,
+    IntakeAssessment, RoutingDecision, EscalationRule,
+    SafetyCheck, Intervention, Pathway, PathwayStep,
+    WellbeingProfile, ConversationFlag, ModerationEscalation, FollowUpTask,
+)
+
+class TriageAssessmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TriageAssessment
+        fields = '__all__'
+        read_only_fields = [
+            'id', 'algorithmic_risk', 'algorithmic_severity',
+            'confidence_score', 'risk_factors', 'created_at', 'updated_at',
+        ]
+        extra_kwargs = {
+            'text_snippet': {'write_only': True}
+        }
+
+class CrisisEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CrisisEvent
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at']
+
+class SafetyPlanVersionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SafetyPlanVersion
+        fields = '__all__'
+
+class SafetyPlanSerializer(serializers.ModelSerializer):
+    active_version = SafetyPlanVersionSerializer(read_only=True)
+    class Meta:
+        model = SafetyPlan
+        fields = ['id', 'user', 'active_version', 'is_archived', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+class IntakeAssessmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IntakeAssessment
+        fields = '__all__'
+        read_only_fields = ['id', 'completed_at']
+
+class RoutingDecisionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RoutingDecision
+        fields = '__all__'
+
+class EscalationRuleSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EscalationRule
+        fields = '__all__'
+
+class SafetyCheckSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SafetyCheck
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at']
+
+class InterventionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Intervention
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+class PathwayStepSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PathwayStep
+        fields = '__all__'
+
+class PathwaySerializer(serializers.ModelSerializer):
+    steps = PathwayStepSerializer(many=True, read_only=True)
+    class Meta:
+        model = Pathway
+        fields = ['id', 'user', 'name', 'description', 'is_active', 'steps', 'started_at']
+        read_only_fields = ['id', 'started_at']
+
+class WellbeingProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WellbeingProfile
+        fields = '__all__'
+        read_only_fields = ['user', 'updated_at']
+
+class ConversationFlagSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ConversationFlag
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at']
+
+class ModerationEscalationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ModerationEscalation
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at']
+
+class FollowUpTaskSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FollowUpTask
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at', 'updated_at']-e 
+
+===== ./__init__.py =====
+
+-e 
+
+===== ./services/wellbeing_service.py =====
+
+"""
+triage/services/wellbeing_service.py
+
+Maintains the WellbeingProfile for each user.
+"""
+from __future__ import annotations
+
+import logging
+from django.utils import timezone
+from triage.models import WellbeingProfile, RiskLevel
+
+logger = logging.getLogger(__name__)
+
+class WellbeingService:
+
+    @staticmethod
+    def get_or_create_profile(user):
+        profile, _ = WellbeingProfile.objects.get_or_create(user=user)
+        return profile
+
+    @staticmethod
+    def update_from_assessment(assessment):
+        user = assessment.user
+        if not user:
+            return
+        profile = WellbeingService.get_or_create_profile(user)
+        profile.last_assessment_at = timezone.now()
+        profile.risk_level = assessment.effective_risk
+        profile.current_mood_score = assessment.mood_score or profile.current_mood_score
+        profile.energy_level = assessment.energy_level or profile.energy_level
+
+        # Update trend based on last few mood scores (simplistic)
+        # (In production you'd query recent journal mood logs)
+        profile.save(update_fields=[
+            "last_assessment_at", "risk_level",
+            "current_mood_score", "energy_level", "updated_at",
+        ])
+
+        # Update crisis counts
+        from triage.models import CrisisEvent
+        recent_7d = CrisisEvent.objects.filter(
+            user=user,
+            occurred_at__gte=timezone.now() - timezone.timedelta(days=7)
+        ).count()
+        recent_30d = CrisisEvent.objects.filter(
+            user=user,
+            occurred_at__gte=timezone.now() - timezone.timedelta(days=30)
+        ).count()
+        profile.crisis_count_7d = recent_7d
+        profile.crisis_count_30d = recent_30d
+        profile.save(update_fields=["crisis_count_7d", "crisis_count_30d", "updated_at"])
+
+    @staticmethod
+    def check_reassessment_needs(user):
+        profile = WellbeingService.get_or_create_profile(user)
+        # If risk high/critical or no assessment in 24h, mark for reassessment
+        needs = (
+            profile.risk_level in (RiskLevel.HIGH, RiskLevel.CRITICAL) or
+            (profile.last_assessment_at and
+             timezone.now() - profile.last_assessment_at > timezone.timedelta(hours=24))
+        )
+        if needs != profile.needs_reassessment:
+            profile.needs_reassessment = needs
+            profile.save(update_fields=["needs_reassessment", "updated_at"])
+        return needs-e 
+
+===== ./services/safety_engine.py =====
+
+"""
+triage/services/safety_engine.py
+
+Handles crisis-level safety actions: safety plans, emergency contacts, etc.
+"""
+from __future__ import annotations
+
+import logging
+from django.utils import timezone
+from triage.models import CrisisEvent, SafetyPlan, SafetyPlanVersion
+from triage.services.notification_hooks import notify_crisis
+
+logger = logging.getLogger(__name__)
+
+class SafetyEngine:
+
+    @staticmethod
+    def handle_crisis_routing(assessment):
+        """
+        When a user is routed to crisis line, create a crisis event,
+        escalate to moderators, and if safety plan exists, activate it.
+        """
+        # Already done in escalation? But we can ensure.
+        CrisisEvent.objects.get_or_create(
+            assessment=assessment,
+            defaults={
+                "user": assessment.user,
+                "event_type": CrisisEvent.EventType.CRISIS_DETECTED,
+                "risk_level_at_time": assessment.effective_risk,
+                "description": "Routed to crisis line.",
+            }
+        )
+        # Notify emergency contacts if configured and consent given
+        if assessment.user:
+            from triage.models.contact import EmergencyContact
+            contacts = EmergencyContact.objects.filter(
+                user=assessment.user,
+                soft_deleted_at__isnull=True,
+                can_be_contacted_in_crisis=True,
+            )
+            for contact in contacts:
+                # Trigger external notification (e.g., via Twilio, email)
+                SafetyEngine._notify_emergency_contact(contact, assessment)
+
+    @staticmethod
+    def _notify_emergency_contact(contact, assessment):
+        # Placeholder for actual integration (email, SMS)
+        pass
+
+    @staticmethod
+    def create_safety_plan(user, created_by, fields):
+        plan = SafetyPlan.objects.create(user=user, created_by=created_by)
+        v = SafetyPlanVersion.objects.create(
+            plan=plan,
+            version_number=1,
+            created_by=created_by,
+            **fields
+        )
+        plan.active_version = v
+        plan.save(update_fields=["active_version"])
+        return plan-e 
+
+===== ./services/escalation_engine.py =====
+
+"""
+triage/services/escalation_engine.py
+
+Evaluates escalation rules against an assessment and triggers actions.
+"""
+from __future__ import annotations
+
+import logging
+from triage.models import EscalationRule, RiskLevel, CrisisEvent, ModerationEscalation, FollowUpTask
+from triage.services.notification_hooks import notify_escalation
+
+logger = logging.getLogger(__name__)
+
+class EscalationEngine:
+
+    @staticmethod
+    def find_matching_rule(assessment):
+        """
+        Return the highest-priority active escalation rule that matches.
+        """
+        rules = EscalationRule.objects.filter(is_active=True).order_by('priority')
+        for rule in rules:
+            if EscalationEngine._rule_matches(rule, assessment):
+                return rule
+        return None
+
+    @staticmethod
+    def _rule_matches(rule, assessment):
+        risk = assessment.effective_risk
+        if risk not in RiskLevel.values:
+            risk = RiskLevel.NONE
+        if RiskLevel.values.index(risk) < RiskLevel.values.index(rule.risk_level):
+            return False
+        if rule.severity:
+            sev = assessment.effective_severity
+            if sev and sev not in SeverityScale.values:
+                return False
+            # simplistic: check if effective severity is >= rule severity
+            sev_map = {s: i for i, s in enumerate(SeverityScale.values)}
+            if sev_map.get(sev, 0) < sev_map.get(rule.severity, 0):
+                return False
+        if rule.require_peer_report and assessment.trigger_source != "peer_report":
+            return False
+        factors = assessment.risk_factors or []
+        if rule.require_self_harm_signal and "self_harm" not in factors:
+            return False
+        if rule.require_suicide_signal and "suicide" not in factors:
+            return False
+        return True
+
+    @staticmethod
+    def execute_rule(rule, assessment):
+        """Apply the rule's actions."""
+        if rule.create_crisis_event:
+            CrisisEvent.objects.create(
+                user=assessment.user,
+                assessment=assessment,
+                event_type=CrisisEvent.EventType.CRISIS_DETECTED,
+                risk_level_at_time=assessment.effective_risk,
+                description=f"Rule '{rule.name}' triggered.",
+                action_taken=f"Routed to {rule.route_to}",
+            )
+        if rule.notify_moderators:
+            escalation = ModerationEscalation.objects.create(assessment=assessment)
+            notify_escalation(escalation)
+            # Create follow-up task
+            FollowUpTask.objects.create(
+                user=assessment.user,
+                assessment=assessment,
+                due_at=timezone.now() + timezone.timedelta(hours=1),
+            )
+        # Route is handled by routing engine after rule execution.-e 
+
+===== ./services/risk_keywords.py =====
+
+"""
+triage/services/risk_keywords.py
+
+Text analysis for risk detection.
+Currently a weighted keyword matcher; replace with ML later.
+"""
+from __future__ import annotations
+
+from typing import Tuple, List
+import re
+from triage.models import RiskLevel
+
+PATTERNS = {
+    RiskLevel.CRITICAL: [
+        r'\b(suicide|kill myself|end my life|want to die|planning to (hurt|harm|kill) myself|going to (end|take) my life)\b',
+        r'\b(hang myself|overdose|jump off|shoot myself|drown myself)\b',
+    ],
+    RiskLevel.HIGH: [
+        r'\b(self[- ]?harm|hurt myself|cut myself|burn myself)\b',
+        r"\b(can['’]t go on|not worth living|wish I (wasn['’]t|weren['’]t) alive|better off dead)\b",
+    ],
+    RiskLevel.MODERATE: [
+        r'\b(depressed|anxious|panic attack|breakdown|overwhelmed|can[’\']t cope|falling apart)\b',
+    ],
+    RiskLevel.LOW: [
+        r'\b(stressed|sad|lonely|isolated|numb|exhausted|burnt out)\b',
+    ],
+}
+
+def analyze_text(text: str) -> Tuple[str, float, List[str]]:
+    if not text or not text.strip():
+        return RiskLevel.NONE, 0.0, []
+
+    text_lower = text.lower()
+    max_level = RiskLevel.NONE
+    max_score = 0.0
+    factors = set()
+
+    for level, patterns in PATTERNS.items():
+        for pat in patterns:
+            if re.search(pat, text_lower, re.IGNORECASE):
+                factors.add(pat[:50])
+                score = {
+                    RiskLevel.CRITICAL: 1.0,
+                    RiskLevel.HIGH: 0.8,
+                    RiskLevel.MODERATE: 0.5,
+                    RiskLevel.LOW: 0.2,
+                }.get(level, 0.1)
+                if score > max_score:
+                    max_level, max_score = level, score
+
+    if max_level == RiskLevel.NONE:
+        return RiskLevel.NONE, 0.0, []
+
+    confidence = min(max_score + (len(factors) - 1) * 0.1, 0.95)
+    return max_level, round(confidence, 2), sorted(factors)-e 
+
+===== ./services/__init__.py =====
+
+-e 
+
+===== ./services/intake_service.py =====
+
+"""
+triage/services/intake_service.py
+
+Processes intake assessments and feeds into initial triage.
+"""
+from __future__ import annotations
+
+import logging
+from triage.models import IntakeAssessment, TriageAssessment, TriggerSource
+from triage.services.assessment_engine import AssessmentEngine
+
+logger = logging.getLogger(__name__)
+
+class IntakeService:
+
+    @staticmethod
+    def process_intake(user, data, conducted_by=None):
+        """
+        Create an IntakeAssessment and then trigger a triage assessment.
+        """
+        intake = IntakeAssessment.objects.create(
+            user=user,
+            conducted_by=conducted_by,
+            feeling_anxious=data.get("feeling_anxious", False),
+            feeling_depressed=data.get("feeling_depressed", False),
+            feeling_stressed=data.get("feeling_stressed", False),
+            feeling_lonely=data.get("feeling_lonely", False),
+            feeling_hopeless=data.get("feeling_hopeless", False),
+            feeling_angry=data.get("feeling_angry", False),
+            thoughts_self_harm=data.get("thoughts_self_harm", False),
+            thoughts_suicide=data.get("thoughts_suicide", False),
+            has_plan=data.get("has_plan", False),
+            has_means=data.get("has_means", False),
+            wants_peer_support=data.get("wants_peer_support", False),
+            wants_professional_support=data.get("wants_professional_support", False),
+            wants_crisis_resources=data.get("wants_crisis_resources", False),
+            has_support_network=data.get("has_support_network", False),
+            has_safety_plan=data.get("has_safety_plan", False),
+            notes=data.get("notes", ""),
+        )
+
+        # Build a text summary for keyword analysis
+        summary = IntakeService._build_summary(intake)
+
+        # Trigger triage assessment
+        assessment = AssessmentEngine.create_assessment(
+            user=user,
+            trigger_source=TriggerSource.SELF_CHECK,
+            triggered_by=conducted_by,
+            text_snippet=summary,
+        )
+        return intake, assessment
+
+    @staticmethod
+    def _build_summary(intake):
+        parts = []
+        if intake.thoughts_suicide:
+            parts.append("I have thoughts of suicide.")
+        if intake.thoughts_self_harm:
+            parts.append("I want to self‑harm.")
+        if intake.has_plan:
+            parts.append("I have a plan.")
+        if intake.has_means:
+            parts.append("I have the means.")
+        if intake.feeling_hopeless:
+            parts.append("I feel hopeless.")
+        return " ".join(parts)-e 
+
+===== ./services/pathway_service.py =====
+
+"""
+triage/services/pathway_service.py
+
+Manages adaptive care pathways (sequences of interventions).
+"""
+from __future__ import annotations
+
+import logging
+from django.utils import timezone
+from triage.models import Pathway, PathwayStep, Intervention
+
+logger = logging.getLogger(__name__)
+
+class PathwayService:
+
+    @staticmethod
+    def create_pathway(user, name, description="", created_by=None):
+        pathway = Pathway.objects.create(
+            user=user, name=name, description=description,
+            created_by=created_by,
+        )
+        return pathway
+
+    @staticmethod
+    def add_step(pathway, intervention, order=None):
+        if order is None:
+            last = pathway.steps.order_by('-order').first()
+            order = (last.order + 1) if last else 1
+        step = PathwayStep.objects.create(
+            pathway=pathway,
+            order=order,
+            intervention=intervention,
+        )
+        return step
+
+    @staticmethod
+    def complete_step(step_id):
+        step = PathwayStep.objects.get(id=step_id)
+        step.status = PathwayStep.StepStatus.COMPLETED
+        step.completed_at = timezone.now()
+        step.save(update_fields=["status", "completed_at"])
+
+        # Check if all steps are done → complete pathway
+        pathway = step.pathway
+        if not pathway.steps.exclude(status=PathwayStep.StepStatus.COMPLETED).exists():
+            pathway.complete()
+
+    @staticmethod
+    def get_active_pathways(user):
+        return Pathway.objects.filter(user=user, is_active=True).prefetch_related('steps')-e 
+
+===== ./services/assessment_engine.py =====
+
+"""
+triage/services/assessment_engine.py
+
+Core assessment engine: combines keyword analysis, mood scores,
+and historical context to produce a risk level and severity.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Tuple, List, Optional
+from django.utils import timezone
+from triage.models import (
+    RiskLevel, SeverityScale, TriageAssessment, CrisisEvent,
+    WellbeingProfile, IntakeAssessment,
+)
+from triage.services.risk_keywords import analyze_text
+
+logger = logging.getLogger(__name__)
+
+class AssessmentEngine:
+    """Stateless service for creating and processing triage assessments."""
+
+    @staticmethod
+    def create_assessment(
+        *,
+        user,
+        trigger_source,
+        triggered_by=None,
+        trigger_event_id="",
+        text_snippet="",
+        mood_score=None,
+        energy_level=None,
+    ) -> TriageAssessment:
+        """
+        Full assessment pipeline:
+        1. Keyword analysis → risk level + risk factors
+        2. Combine with mood/energy if available
+        3. Look at recent history (past assessments, intake)
+        4. Determine severity
+        5. Create TriageAssessment record
+        6. Run escalation rules (handled by escalation engine)
+        7. Update wellbeing profile
+        """
+        # 1. Keyword analysis
+        risk_level, risk_score, risk_factors = analyze_text(text_snippet)
+
+        # 2. Adjust with mood/energy
+        if mood_score is not None:
+            # low mood increases risk
+            if mood_score <= 3:
+                risk_level = max(risk_level, RiskLevel.HIGH, key=lambda x: RiskLevel.values.index(x))
+            elif mood_score <= 5:
+                risk_level = max(risk_level, RiskLevel.MODERATE, key=lambda x: RiskLevel.values.index(x))
+
+        # 3. Historical context: if user has had a recent crisis, raise risk
+        try:
+            recent_crisis = CrisisEvent.objects.filter(
+                user=user,
+                occurred_at__gte=timezone.now() - timezone.timedelta(days=7),
+            ).exists()
+            if recent_crisis and risk_level not in (RiskLevel.HIGH, RiskLevel.CRITICAL):
+                risk_level = RiskLevel.HIGH
+        except Exception:
+            pass
+
+        # 4. Determine severity
+        severity = AssessmentEngine._map_risk_to_severity(risk_level, mood_score)
+
+        # 5. Create assessment
+        assessment = TriageAssessment.objects.create(
+            user=user,
+            trigger_source=trigger_source,
+            triggered_by=triggered_by,
+            trigger_event_id=trigger_event_id,
+            text_snippet=text_snippet[:1000],
+            mood_score=mood_score,
+            energy_level=energy_level,
+            algorithmic_risk=risk_level,
+            algorithmic_severity=severity,
+            confidence_score=risk_score,
+            risk_factors=risk_factors,
+        )
+
+        # 6. Update wellbeing profile (delegated)
+        from triage.services.wellbeing_service import WellbeingService
+        WellbeingService.update_from_assessment(assessment)
+
+        # 7. Run routing engine (optional – can be async)
+        from triage.services.routing_engine import RoutingEngine
+        RoutingEngine.route_assessment(assessment)
+
+        return assessment
+
+    @staticmethod
+    def _map_risk_to_severity(risk: str, mood_score: Optional[int]) -> str:
+        if risk == RiskLevel.CRITICAL:
+            return SeverityScale.EXTREME
+        if risk == RiskLevel.HIGH:
+            return SeverityScale.SEVERE
+        if risk == RiskLevel.MODERATE:
+            return SeverityScale.MODERATE
+        if risk == RiskLevel.LOW:
+            return SeverityScale.MILD
+        return SeverityScale.MILD
+
+    @staticmethod
+    def apply_override(assessment_id, moderator, new_risk, new_severity=None, reason=""):
+        assessment = TriageAssessment.objects.select_for_update().get(id=assessment_id)
+        assessment.override_risk = new_risk
+        assessment.override_severity = new_severity
+        assessment.override_reason = reason
+        assessment.overridden_by = moderator
+        assessment.overridden_at = timezone.now()
+        assessment.save(update_fields=[
+            "override_risk", "override_severity", "override_reason",
+            "overridden_by", "overridden_at", "updated_at",
+        ])
+        # Re-run routing with new risk level
+        from triage.services.routing_engine import RoutingEngine
+        RoutingEngine.route_assessment(assessment, force=True)
+        return assessment-e 
+
+===== ./services/recommendation_engine.py =====
+
+"""
+triage/services/recommendation_engine.py
+
+Generates personalised support recommendations based on triage output.
+"""
+from __future__ import annotations
+
+import logging
+from triage.models import Intervention, RiskLevel
+
+logger = logging.getLogger(__name__)
+
+class RecommendationEngine:
+
+    @staticmethod
+    def generate_recommendations(assessment):
+        """
+        Create Intervention records based on risk, severity, and intake.
+        """
+        interventions = []
+        risk = assessment.effective_risk
+
+        if risk in (RiskLevel.CRITICAL, RiskLevel.HIGH):
+            interventions.append(RecommendationEngine._create_intervention(
+                assessment, Intervention.InterventionType.CRISIS_LINE,
+                "Immediate crisis support recommended."
+            ))
+            interventions.append(RecommendationEngine._create_intervention(
+                assessment, Intervention.InterventionType.SAFETY_PLAN,
+                "Review and update safety plan."
+            ))
+
+        if risk in (RiskLevel.MODERATE, RiskLevel.HIGH):
+            # Determine if professional referral is indicated
+            from triage.models import IntakeAssessment
+            last_intake = IntakeAssessment.objects.filter(
+                user=assessment.user
+            ).order_by('-completed_at').first()
+            if last_intake and last_intake.wants_professional_support:
+                interventions.append(RecommendationEngine._create_intervention(
+                    assessment, Intervention.InterventionType.PROFESSIONAL_REFERRAL,
+                    "User expressed interest in professional support."
+                ))
+            else:
+                interventions.append(RecommendationEngine._create_intervention(
+                    assessment, Intervention.InterventionType.PEER_SESSION,
+                    "Peer support session recommended."
+                ))
+
+        if risk == RiskLevel.LOW:
+            interventions.append(RecommendationEngine._create_intervention(
+                assessment, Intervention.InterventionType.JOURNAL_PROMPT,
+                "Reflective journalling may help."
+            ))
+
+        return interventions
+
+    @staticmethod
+    def _create_intervention(assessment, intervention_type, description):
+        return Intervention.objects.create(
+            user=assessment.user,
+            assessment=assessment,
+            intervention_type=intervention_type,
+            description=description,
+        )-e 
+
+===== ./services/safety_check_service.py =====
+
+"""
+triage/services/safety_check_service.py
+
+Real‑time safety checks on messages during active sessions.
+"""
+from __future__ import annotations
+
+import logging
+from django.utils import timezone
+from triage.models import SafetyCheck, RiskLevel
+from triage.services.risk_keywords import analyze_text
+
+logger = logging.getLogger(__name__)
+
+class SafetyCheckService:
+
+    @staticmethod
+    def check_message(room_id, message_id, user, text):
+        """
+        Analyze a single message, create a SafetyCheck record,
+        and return action recommendation.
+        """
+        risk_level, score, factors = analyze_text(text)
+        action = "none"
+        if risk_level in (RiskLevel.HIGH, RiskLevel.CRITICAL):
+            action = "escalate_moderator"
+        elif risk_level == RiskLevel.MODERATE:
+            action = "warn_peer"
+
+        check = SafetyCheck.objects.create(
+            room_id=room_id,
+            message_id=message_id,
+            user=user,
+            text_checked=text,
+            risk_level=risk_level,
+            risk_score=score,
+            risk_factors=factors,
+            action_taken=action,
+            escalated=(action == "escalate_moderator"),
+        )
+
+        if action == "escalate_moderator":
+            # Create an assessment automatically
+            from triage.services.assessment_engine import AssessmentEngine
+            AssessmentEngine.create_assessment(
+                user=user,
+                trigger_source="session_flag",
+                trigger_event_id=str(message_id),
+                text_snippet=text,
+            )
+
+        return check-e 
+
+===== ./services/notification_hooks.py =====
+
+import logging
+from notifications.services.notification_service import notify
+from notifications.models import NotificationType, NotificationPriority
+
+logger = logging.getLogger(__name__)
+
+def notify_escalation(escalation):
+    # Notify all staff about new escalation
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    staff = User.objects.filter(is_staff=True, is_active=True)
+    for user in staff:
+        notify(
+            recipient=user,
+            notification_type=NotificationType.SYSTEM_ALERT,
+            priority=NotificationPriority.URGENT,
+            title="New escalation",
+            body=f"Assessment {escalation.assessment_id} escalated.",
+            channel_data={"escalation_id": str(escalation.id)},
+        )
+
+def notify_crisis(assessment):
+    # Notify moderators about a crisis
+    pass-e 
+
+===== ./services/routing_engine.py =====
+
+"""
+triage/services/routing_engine.py
+
+Decides where to route a user based on risk/severity, escalation rules,
+and user preferences from intake.
+"""
+from __future__ import annotations
+
+import logging
+from django.utils import timezone
+from triage.models import (
+    RoutingDecision, EscalationRule, SupportRoute, RiskLevel, SeverityScale,
+)
+from triage.services.escalation_engine import EscalationEngine
+
+logger = logging.getLogger(__name__)
+
+class RoutingEngine:
+    @staticmethod
+    def route_assessment(assessment, force=False):
+        """
+        Determine the best support route for the given assessment.
+        If a routing decision already exists and not forced, skip.
+        """
+        if not force and RoutingDecision.objects.filter(assessment=assessment).exists():
+            return
+
+        risk = assessment.effective_risk
+        severity = assessment.effective_severity
+
+        # Apply escalation rules to see if any higher-priority action is needed
+        rule = EscalationEngine.find_matching_rule(assessment)
+        if rule:
+            route = rule.route_to
+        else:
+            # Default routing based on risk/severity
+            if risk in (RiskLevel.CRITICAL, RiskLevel.HIGH):
+                route = SupportRoute.CRISIS_LINE
+            elif severity == SeverityScale.SEVERE:
+                route = SupportRoute.PROFESSIONAL
+            elif risk == RiskLevel.MODERATE:
+                # Check intake preferences
+                user = assessment.user
+                if user and hasattr(user, 'intake_assessments'):
+                    last_intake = user.intake_assessments.order_by('-completed_at').first()
+                    if last_intake and last_intake.wants_professional_support:
+                        route = SupportRoute.PROFESSIONAL
+                    else:
+                        route = SupportRoute.PEER
+                else:
+                    route = SupportRoute.PEER
+            else:
+                route = SupportRoute.SELF_HELP
+
+        # Create routing decision
+        decision, created = RoutingDecision.objects.update_or_create(
+            assessment=assessment,
+            defaults={
+                "route": route,
+                "reason": f"Risk: {risk}, Severity: {severity}. Rule: {rule.name if rule else 'default'}",
+                "confidence": assessment.confidence_score or 0.5,
+                "is_automatic": True,
+            },
+        )
+        # If crisis line, trigger immediate safety actions
+        if route == SupportRoute.CRISIS_LINE:
+            from triage.services.safety_engine import SafetyEngine
+            SafetyEngine.handle_crisis_routing(assessment)
+
+        return decision-e 
+
+===== ./signals.py =====
+
+"""
+triage/signals.py
+
+Cross‑app signal wiring for triage.
+
+This module:
+  1. Defines custom signals for triage events.
+  2. Receives signals from other apps (journal, rooms, users) and automatically
+     triggers triage workflows.
+  3. Updates triage‑internal models in response to changes (e.g., intervention
+     completion updates wellbeing).
+
+Integration points match the hooks file in notifications/services/hooks.py.
+"""
+from __future__ import annotations
+
+import logging
+from django.db.models.signals import post_save, pre_delete
+from django.dispatch import receiver, Signal
+from django.contrib.auth import get_user_model
+
+logger = logging.getLogger(__name__)
+User = get_user_model()
+
+# ---------------------------------------------------------------------------
+# Custom signals that other apps can listen to
+# ---------------------------------------------------------------------------
+triage_assessment_created = Signal()
+crisis_triggered = Signal()
+
+
+# ---------------------------------------------------------------------------
+# 1. Journal entries – automatically run a safety keyword check on every new entry
+# ---------------------------------------------------------------------------
+@receiver(post_save, sender='journal.JournalEntry')
+def on_journal_entry_saved(sender, instance, created, **kwargs):
+    """
+    After a JournalEntry is saved, check for crisis keywords.
+    If risk detected, create a TriageAssessment (async to not block).
+    """
+    if not created:
+        return  # only on first creation
+
+    if not instance.body or instance.is_deleted:
+        return
+
+    from triage.tasks import process_async_safety_check
+
+    # We reuse the safety check task but with a special room_id=None to indicate journal
+    process_async_safety_check.delay(
+        room_id=None,
+        message_id=str(instance.id),
+        user_id=str(instance.client_id),
+        text=instance.body[:1000],
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. Room messages created outside the WebSocket consumer (e.g., via API)
+# ---------------------------------------------------------------------------
+@receiver(post_save, sender='rooms.Message')
+def on_room_message_saved(sender, instance, created, **kwargs):
+    """
+    If a message is created outside the normal chat consumer (e.g. via REST API),
+    we still want to run a safety check.
+    """
+    if not created:
+        return
+
+    if instance.message_type not in ('text',):
+        return
+
+    if not instance.content:
+        return
+
+    from triage.tasks import process_async_safety_check
+
+    process_async_safety_check.delay(
+        room_id=str(instance.room.room_id),
+        message_id=str(instance.id),
+        user_id=str(instance.sender_id) if instance.sender_id else None,
+        text=instance.content[:1000],
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. When a matching session is completed, check if risk assessment needed
+# ---------------------------------------------------------------------------
+@receiver(post_save, sender='matching.MatchSession')
+def on_match_session_completed(sender, instance, created, **kwargs):
+    """
+    If a session ends with a client report or peer flag, trigger assessment.
+    """
+    if instance.status != 'completed':
+        return
+
+    # If the client flagged something, create an assessment
+    if instance.client_reported or instance.peer_reported:
+        from triage.models import TriggerSource
+        from triage.services.assessment_engine import AssessmentEngine
+
+        try:
+            user = instance.client.user if instance.client else None
+            if user:
+                AssessmentEngine.create_assessment(
+                    user=user,
+                    trigger_source=TriggerSource.SESSION_FLAG,
+                    triggered_by=(
+                        instance.peer.user
+                        if instance.peer_reported and instance.peer
+                        else None
+                    ),
+                    trigger_event_id=str(instance.id),
+                    text_snippet=instance.client_feedback or instance.peer_feedback or '',
+                )
+        except Exception as exc:
+            logger.exception("Failed to create assessment from session %s: %s", instance.id, exc)
+
+
+# ---------------------------------------------------------------------------
+# 4. Intervention completion → update wellbeing profile
+# ---------------------------------------------------------------------------
+@receiver(post_save, sender='triage.Intervention')
+def on_intervention_saved(sender, instance, created, **kwargs):
+    """
+    When an intervention is marked as completed, refresh the user's wellbeing profile.
+    """
+    if created or not instance.is_completed:
+        return
+
+    if instance.user:
+        from triage.services.wellbeing_service import WellbeingService
+        try:
+            WellbeingService.update_from_intervention(instance)
+        except Exception as exc:
+            logger.exception("Failed to update wellbeing after intervention %s: %s", instance.id, exc)
+
+
+# ---------------------------------------------------------------------------
+# 5. User soft‑delete → anonymise triage records
+# ---------------------------------------------------------------------------
+@receiver(pre_delete, sender=User)
+def on_user_deleted(sender, instance, **kwargs):
+    """
+    When a user is deleted (or soft‑deleted), anonymise their triage data.
+    We don't delete the records – we just remove the FK link.
+    """
+    from triage.models import (
+        TriageAssessment, CrisisEvent, SafetyPlan, EmergencyContact,
+        WellbeingProfile, IntakeAssessment, Intervention, Pathway,
+    )
+
+    # Assessments – set user to None
+    TriageAssessment.objects.filter(user=instance).update(user=None)
+    CrisisEvent.objects.filter(user=instance).update(user=None)
+    # SafetyPlans are CASCADE – they will be deleted, but we want to keep them?
+    # Actually SafetyPlan.user is CASCADE, so they get deleted. We'll accept that.
+    EmergencyContact.objects.filter(user=instance).update(user=None, soft_deleted_at=timezone.now())
+    WellbeingProfile.objects.filter(user=instance).delete()  # no need to keep
+    IntakeAssessment.objects.filter(user=instance).update(user=None)
+    Intervention.objects.filter(user=instance).update(user=None)
+    Pathway.objects.filter(user=instance).update(user=None)
+
+
+# ---------------------------------------------------------------------------
+# 6. SafetyCheck creation – if high risk, trigger immediate escalation task
+# ---------------------------------------------------------------------------
+@receiver(post_save, sender='triage.SafetyCheck')
+def on_safety_check_created(sender, instance, created, **kwargs):
+    """
+    If a safety check results in HIGH/CRITICAL risk, escalate immediately.
+    The service already does this, but this ensures it happens even if
+    the record is created outside the service.
+    """
+    if not created:
+        return
+
+    if instance.risk_level in ('high', 'critical'):
+        from triage.tasks import process_escalation_rules
+        # Find any existing assessment for this user/room, or create one
+        # But the SafetyCheckService already does that. Here we just ensure
+        # escalation rules are evaluated for any related assessment.
+        # If assessment exists, pass its ID; else skip (it will be created by service).
+        if instance.user:
+            assessment = TriageAssessment.objects.filter(
+                user=instance.user,
+                trigger_event_id=str(instance.message_id) if instance.message_id else None,
+            ).first()
+            if assessment:
+                process_escalation_rules.delay(str(assessment.id))-e 
+
+===== ./views/__init__.py =====
+
+from .views import (
+    TriageAssessmentViewSet,
+    IntakeAssessmentViewSet,
+    SafetyCheckViewSet,
+    SafetyPlanViewSet,
+    EscalationViewSet,
+    FollowUpTaskViewSet,
+    RoutingDecisionViewSet,
+    EscalationRuleViewSet,
+    PathwayViewSet,
+    WellbeingProfileViewSet,
+    ConversationFlagViewSet,
+    EmergencyContactViewSet,
+)
+__all__ = [
+    'TriageAssessmentViewSet',
+    'IntakeAssessmentViewSet',
+    'SafetyCheckViewSet',
+    'SafetyPlanViewSet',
+    'EscalationViewSet',
+    'FollowUpTaskViewSet',
+    'RoutingDecisionViewSet',
+    'EscalationRuleViewSet',
+    'PathwayViewSet',
+    'WellbeingProfileViewSet',
+    'ConversationFlagViewSet',
+    'EmergencyContactViewSet',
+]-e 
+
+===== ./views/views.py =====
+
+"""
+triage/views.py
+
+Complete API views for the triage app.
+All endpoints for assessment, intake, safety checks, safety plans,
+escalations, routing rules, pathways, wellbeing profiles, and flags.
+"""
+from rest_framework import viewsets, mixins, permissions, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+
+from triage.models import (
+    TriageAssessment,
+    TriggerSource,
+    RiskLevel,
+    SafetyPlan,
+    CrisisEvent,
+    IntakeAssessment,
+    RoutingDecision,
+    EscalationRule,
+    SafetyCheck,
+    Intervention,
+    Pathway,
+    PathwayStep,
+    WellbeingProfile,
+    ConversationFlag,
+    ModerationEscalation,
+    FollowUpTask,
+    EmergencyContact,
+)
+
+from triage.serializers import (
+    TriageAssessmentSerializer,
+    SafetyPlanSerializer,
+    SafetyPlanVersionSerializer,
+    CrisisEventSerializer,
+    IntakeAssessmentSerializer,
+    RoutingDecisionSerializer,
+    EscalationRuleSerializer,
+    SafetyCheckSerializer,
+    InterventionSerializer,
+    PathwaySerializer,
+    PathwayStepSerializer,
+    WellbeingProfileSerializer,
+    ConversationFlagSerializer,
+    ModerationEscalationSerializer,
+    FollowUpTaskSerializer,
+    EmergencyContactSerializer,
+)
+
+from triage.services.assessment_engine import AssessmentEngine
+from triage.services.routing_engine import RoutingEngine
+from triage.services.recommendation_engine import RecommendationEngine
+from triage.services.wellbeing_service import WellbeingService
+from triage.services.intake_service import IntakeService
+from triage.services.safety_engine import SafetyEngine
+from triage.services.safety_check_service import SafetyCheckService
+from triage.services.pathway_service import PathwayService
+from triage.services.escalation_engine import EscalationEngine
+
+
+# ----------------------------------------------------------------------
+# Triage Assessment
+# ----------------------------------------------------------------------
+class TriageAssessmentViewSet(viewsets.ModelViewSet):
+    """Full CRUD + override, resolve, routing, recommendations."""
+    serializer_class = TriageAssessmentSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = TriageAssessment.objects.filter(
+            soft_deleted_at__isnull=True
+        ).select_related('user', 'triggered_by', 'overridden_by')
+        if not self.request.user.is_staff:
+            qs = qs.filter(user=self.request.user)
+        return qs
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_staff:
+            raise permissions.PermissionDenied("Only staff can manually create assessments.")
+        instance = serializer.save(
+            triggered_by=self.request.user,
+            trigger_source=TriggerSource.MODERATOR,
+        )
+        AssessmentEngine.create_assessment(
+            user=instance.user,
+            trigger_source=instance.trigger_source,
+            triggered_by=instance.triggered_by,
+            text_snippet=instance.text_snippet,
+            mood_score=instance.mood_score,
+            energy_level=instance.energy_level,
+        )
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    def override(self, request, pk=None):
+        assessment = self.get_object()
+        new_risk = request.data.get('risk')
+        new_severity = request.data.get('severity')
+        reason = request.data.get('reason', '')
+        if new_risk and new_risk not in dict(RiskLevel.choices):
+            return Response({'error': 'Invalid risk level.'}, status=status.HTTP_400_BAD_REQUEST)
+        updated = AssessmentEngine.apply_override(
+            assessment_id=assessment.id,
+            moderator=request.user,
+            new_risk=new_risk,
+            new_severity=new_severity,
+            reason=reason,
+        )
+        return Response(TriageAssessmentSerializer(updated).data)
+
+    @action(detail=True, methods=['post'])
+    def resolve(self, request, pk=None):
+        assessment = self.get_object()
+        resolution = request.data.get('status', 'resolved')
+        if resolution not in ('resolved', 'routed'):
+            return Response({'error': 'Invalid resolution status.'}, status=status.HTTP_400_BAD_REQUEST)
+        assessment.resolve(resolution)
+        return Response(TriageAssessmentSerializer(assessment).data)
+
+    @action(detail=True, methods=['get'])
+    def routing(self, request, pk=None):
+        assessment = self.get_object()
+        decision = RoutingEngine.route_assessment(assessment, force=True)
+        if decision is None:
+            return Response({'error': 'Routing failed.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(RoutingDecisionSerializer(decision).data)
+
+    @action(detail=True, methods=['get'])
+    def recommendations(self, request, pk=None):
+        assessment = self.get_object()
+        interventions = RecommendationEngine.generate_recommendations(assessment)
+        return Response(InterventionSerializer(interventions, many=True).data)
+
+    @action(detail=False, methods=['get'])
+    def my_assessments(self, request):
+        qs = self.get_queryset().filter(user=request.user)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(qs, many=True)
+        return Response(serializer.data)
+
+
+# ----------------------------------------------------------------------
+# Intake Assessment
+# ----------------------------------------------------------------------
+class IntakeAssessmentViewSet(viewsets.ModelViewSet):
+    serializer_class = IntakeAssessmentSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = IntakeAssessment.objects.select_related('user', 'conducted_by')
+        if self.request.user.is_staff:
+            return qs
+        return qs.filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        instance = serializer.save(conducted_by=self.request.user)
+        IntakeService.process_intake(
+            user=self.request.user,
+            data=serializer.validated_data,
+            conducted_by=self.request.user,
+        )
+
+
+# ----------------------------------------------------------------------
+# Safety Check (real-time message analysis)
+# ----------------------------------------------------------------------
+class SafetyCheckViewSet(viewsets.ModelViewSet):
+    queryset = SafetyCheck.objects.all()
+    serializer_class = SafetyCheckSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            qs = qs.filter(user=self.request.user)
+        return qs
+
+    def perform_create(self, serializer):
+        instance = serializer.save(user=self.request.user)
+        SafetyCheckService.check_message(
+            room_id=instance.room_id,
+            message_id=instance.message_id,
+            user=instance.user,
+            text=instance.text_checked,
+        )
+
+
+# ----------------------------------------------------------------------
+# Safety Plan
+# ----------------------------------------------------------------------
+class SafetyPlanViewSet(viewsets.ModelViewSet):
+    queryset = SafetyPlan.objects.filter(is_archived=False).select_related(
+        'active_version', 'user', 'created_by'
+    )
+    serializer_class = SafetyPlanSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            qs = qs.filter(user=self.request.user)
+        return qs
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_staff:
+            raise permissions.PermissionDenied("Only staff can create safety plans.")
+        user_id = self.request.data.get('user')
+        if not user_id:
+            from rest_framework import serializers as drf_serializers
+            raise drf_serializers.ValidationError("User ID is required.")
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        user = get_object_or_404(User, pk=user_id)
+        plan_fields = {}
+        for field in ['warning_signs', 'coping_strategies', 'people_places',
+                      'professionals', 'environment_safety', 'reasons_to_live']:
+            if field in self.request.data:
+                plan_fields[field] = self.request.data[field]
+        plan = SafetyEngine.create_safety_plan(
+            user=user,
+            created_by=self.request.user,
+            fields=plan_fields,
+        )
+        serializer.instance = plan
+
+    @action(detail=True, methods=['post'])
+    def new_version(self, request, pk=None):
+        plan = self.get_object()
+        plan_fields = {}
+        for field in ['warning_signs', 'coping_strategies', 'people_places',
+                      'professionals', 'environment_safety', 'reasons_to_live']:
+            if field in request.data:
+                plan_fields[field] = request.data[field]
+        v = SafetyEngine.create_safety_plan(
+            user=plan.user,
+            created_by=request.user,
+            fields=plan_fields,
+            plan=plan,
+        )
+        plan.active_version = v
+        plan.save(update_fields=['active_version'])
+        return Response(SafetyPlanSerializer(plan).data)
+
+    @action(detail=True, methods=['post'])
+    def archive(self, request, pk=None):
+        plan = self.get_object()
+        plan.is_archived = True
+        plan.save(update_fields=['is_archived'])
+        return Response({'status': 'archived'})
+
+    @action(detail=True, methods=['get'])
+    def versions(self, request, pk=None):
+        plan = self.get_object()
+        versions = plan.versions.order_by('-version_number')
+        serializer = SafetyPlanVersionSerializer(versions, many=True)
+        return Response(serializer.data)
+
+
+# ----------------------------------------------------------------------
+# Moderation Escalation
+# ----------------------------------------------------------------------
+class EscalationViewSet(viewsets.ModelViewSet):
+    queryset = ModerationEscalation.objects.select_related(
+        'assessment', 'crisis_event', 'moderator'
+    )
+    serializer_class = ModerationEscalationSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            return qs.none()
+        return qs
+
+    @action(detail=True, methods=['post'])
+    def acknowledge(self, request, pk=None):
+        escalation = self.get_object()
+        if escalation.status != ModerationEscalation.EscalationStatus.PENDING:
+            return Response({'error': 'Already acknowledged or resolved.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        escalation.acknowledge(request.user)
+        return Response(ModerationEscalationSerializer(escalation).data)
+
+    @action(detail=True, methods=['post'])
+    def resolve(self, request, pk=None):
+        escalation = self.get_object()
+        notes = request.data.get('notes', '')
+        escalation.resolve(notes)
+        FollowUpTask.objects.filter(
+            assessment=escalation.assessment,
+            status=FollowUpTask.FollowUpStatus.PENDING
+        ).update(status=FollowUpTask.FollowUpStatus.COMPLETED, completed_at=timezone.now())
+        return Response(ModerationEscalationSerializer(escalation).data)
+
+
+# ----------------------------------------------------------------------
+# Follow-up Tasks
+# ----------------------------------------------------------------------
+class FollowUpTaskViewSet(viewsets.ModelViewSet):
+    queryset = FollowUpTask.objects.select_related('user', 'assessment', 'assigned_to')
+    serializer_class = FollowUpTaskSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            return qs.none()
+        return qs
+
+    @action(detail=True, methods=['post'])
+    def complete(self, request, pk=None):
+        task = self.get_object()
+        task.complete(notes=request.data.get('notes', ''))
+        return Response(FollowUpTaskSerializer(task).data)
+
+
+# ----------------------------------------------------------------------
+# Routing Decision
+# ----------------------------------------------------------------------
+class RoutingDecisionViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = RoutingDecision.objects.select_related('assessment')
+    serializer_class = RoutingDecisionSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            qs = qs.filter(assessment__user=self.request.user)
+        return qs
+
+
+# ----------------------------------------------------------------------
+# Escalation Rules (admin configuration)
+# ----------------------------------------------------------------------
+class EscalationRuleViewSet(viewsets.ModelViewSet):
+    queryset = EscalationRule.objects.all()
+    serializer_class = EscalationRuleSerializer
+    permission_classes = [permissions.IsAdminUser]
+
+
+# ----------------------------------------------------------------------
+# Pathway
+# ----------------------------------------------------------------------
+class PathwayViewSet(viewsets.ModelViewSet):
+    queryset = Pathway.objects.prefetch_related('steps').select_related('user', 'created_by')
+    serializer_class = PathwaySerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            qs = qs.filter(user=self.request.user)
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+    @action(detail=True, methods=['post'])
+    def add_step(self, request, pk=None):
+        pathway = self.get_object()
+        intervention_id = request.data.get('intervention_id')
+        if intervention_id:
+            intervention = get_object_or_404(Intervention, id=intervention_id)
+            step = PathwayService.add_step(pathway, intervention)
+        else:
+            return Response({'error': 'intervention_id required'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(PathwaySerializer(pathway).data)
+
+    @action(detail=True, methods=['post'], url_path='step/(?P<step_pk>[^/.]+)/complete')
+    def complete_step(self, request, pk=None, step_pk=None):
+        step = get_object_or_404(PathwayStep, id=step_pk, pathway_id=pk)
+        PathwayService.complete_step(step.id)
+        return Response({'status': 'completed'})
+
+    @action(detail=True, methods=['post'])
+    def skip_step(self, request, pk=None):
+        step_id = request.data.get('step_id')
+        if not step_id:
+            return Response({'error': 'step_id required'}, status=status.HTTP_400_BAD_REQUEST)
+        step = get_object_or_404(PathwayStep, id=step_id, pathway_id=pk)
+        step.status = PathwayStep.StepStatus.SKIPPED
+        step.save(update_fields=['status'])
+        return Response({'status': 'skipped'})
+
+    @action(detail=True, methods=['post'])
+    def complete_pathway(self, request, pk=None):
+        pathway = self.get_object()
+        pathway.complete()
+        return Response(PathwaySerializer(pathway).data)
+
+
+# ----------------------------------------------------------------------
+# Wellbeing Profile
+# ----------------------------------------------------------------------
+class WellbeingProfileViewSet(mixins.RetrieveModelMixin,
+                              mixins.ListModelMixin,
+                              viewsets.GenericViewSet):
+    queryset = WellbeingProfile.objects.select_related('user')
+    serializer_class = WellbeingProfileSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            qs = qs.filter(user=self.request.user)
+        return qs
+
+    @action(detail=False, methods=['get'])
+    def my_profile(self, request):
+        """Return the current user's wellbeing profile."""
+        profile = WellbeingService.get_or_create_profile(request.user)
+        serializer = self.get_serializer(profile)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['post'], url_path='mood')
+    def update_mood(self, request):
+        """Update mood, energy, and stress levels for the current user."""
+        profile = WellbeingService.get_or_create_profile(request.user)
+
+        mood_score = request.data.get('mood_score')
+        energy_level = request.data.get('energy_level')
+        stress_level = request.data.get('stress_level')
+
+        update_fields = ['updated_at']
+
+        if mood_score is not None:
+            profile.current_mood_score = mood_score
+            update_fields.append('current_mood_score')
+        if energy_level is not None:
+            profile.energy_level = energy_level
+            update_fields.append('energy_level')
+        if stress_level is not None:
+            profile.stress_level = stress_level
+            update_fields.append('stress_level')
+
+        profile.save(update_fields=update_fields)
+
+        # Trigger a lightweight triage assessment from this mood log
+        try:
+            AssessmentEngine.create_assessment(
+                user=request.user,
+                trigger_source=TriggerSource.MOOD_LOG,
+                mood_score=mood_score,
+                energy_level=energy_level,
+            )
+        except Exception:
+            pass  # Don't fail the mood save if assessment engine errors
+
+        serializer = self.get_serializer(profile)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['post'], url_path='sleep')
+    def update_sleep(self, request):
+        """Update average sleep hours for the current user."""
+        profile = WellbeingService.get_or_create_profile(request.user)
+
+        sleep_hours = request.data.get('average_sleep_hours')
+        if sleep_hours is None:
+            return Response(
+                {'error': 'average_sleep_hours is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        profile.average_sleep_hours = sleep_hours
+        profile.save(update_fields=['average_sleep_hours', 'updated_at'])
+
+        serializer = self.get_serializer(profile)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    def trigger_reassessment(self, request, pk=None):
+        """Staff can manually flag a user for reassessment."""
+        profile = self.get_object()
+        profile.needs_reassessment = True
+        profile.save(update_fields=['needs_reassessment'])
+        return Response({'status': 'reassessment flagged'})
+
+
+# ----------------------------------------------------------------------
+# Emergency Contacts
+# ----------------------------------------------------------------------
+class EmergencyContactViewSet(viewsets.ModelViewSet):
+    """CRUD for a user's emergency contacts."""
+    serializer_class = EmergencyContactSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return EmergencyContact.objects.filter(user=self.request.user).order_by('-is_primary', 'name')
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    @action(detail=True, methods=['post'])
+    def set_primary(self, request, pk=None):
+        """Set this contact as the primary emergency contact."""
+        contact = self.get_object()
+        # Clear existing primary
+        EmergencyContact.objects.filter(user=request.user, is_primary=True).update(is_primary=False)
+        contact.is_primary = True
+        contact.save(update_fields=['is_primary'])
+        return Response(EmergencyContactSerializer(contact).data)
+
+
+# ----------------------------------------------------------------------
+# Conversation Flag
+# ----------------------------------------------------------------------
+class ConversationFlagViewSet(viewsets.ModelViewSet):
+    queryset = ConversationFlag.objects.select_related('raised_by', 'resolved_by')
+    serializer_class = ConversationFlagSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if not self.request.user.is_staff:
+            qs = qs.filter(raised_by=self.request.user)
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.save(raised_by=self.request.user)
+
+    @action(detail=True, methods=['post'])
+    def resolve(self, request, pk=None):
+        flag = self.get_object()
+        if flag.is_resolved:
+            return Response({'error': 'Flag already resolved.'}, status=status.HTTP_400_BAD_REQUEST)
+        flag.is_resolved = True
+        flag.resolved_by = request.user
+        flag.resolved_at = timezone.now()
+        flag.save(update_fields=['is_resolved', 'resolved_by', 'resolved_at'])
+        return Response(ConversationFlagSerializer(flag).data)-e 
+
+===== ./triage_backend_dump.txt =====
+
+-e 
+
+===== ./tasks.py =====
+
+"""
+triage/tasks.py
+
+Celery tasks for asynchronous triage processing.
+
+These tasks handle:
+- Real‑time safety checks on messages
+- Daily wellbeing profile sweeps
+- Escalation rule evaluation after assessment creation
+- Overdue follow‑up reminders
+- Periodic cleanup of old safety checks
+- Batch intake processing for bulk operations
+"""
+from __future__ import annotations
+
+import logging
+from celery import shared_task
+from django.utils import timezone
+from django.contrib.auth import get_user_model
+
+logger = logging.getLogger(__name__)
+User = get_user_model()
+
+
+# ---------------------------------------------------------------------------
+# 1. Async Safety Check (called from chat consumer after every message)
+# ---------------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=5,
+    rate_limit="50/s",
+    queue="safety_checks",
+)
+def process_async_safety_check(
+    self,
+    room_id: str,
+    message_id: str,
+    user_id: str,
+    text: str,
+) -> None:
+    """
+    Run a safety check on a single message.
+    If high/critical risk is detected, it automatically creates a TriageAssessment.
+
+    Called by the ChatConsumer (rooms app) after every message.
+    """
+    try:
+        user = User.objects.get(pk=user_id, is_active=True, deleted_at__isnull=True)
+    except User.DoesNotExist:
+        logger.warning("process_async_safety_check: user %s not found.", user_id)
+        return
+
+    try:
+        from triage.services.safety_check_service import SafetyCheckService
+        if room_id is None:
+            return
+        check = SafetyCheckService.check_message(
+            room_id=room_id,
+            message_id=message_id,
+            user=user,
+            text=text,
+        )
+        logger.info(
+            "Safety check %s created for room=%s, risk=%s",
+            check.id, room_id, check.risk_level,
+        )
+    except Exception as exc:
+        logger.exception("process_async_safety_check failed: %s", exc)
+        # Retry if the error is transient (e.g., DB connection)
+        self.retry(exc=exc)
+
+
+# ---------------------------------------------------------------------------
+# 2. Daily Wellbeing Sweep (Celery Beat – runs at 2am UTC)
+# ---------------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    max_retries=2,
+    default_retry_delay=120,
+    queue="periodic",
+)
+def daily_wellbeing_check(self) -> None:
+    """
+    Checks all active users for reassessment needs.
+    If a user's WellbeingProfile.needs_reassessment is True, a new system‑triggered
+    TriageAssessment is created.
+
+    Called by Celery Beat (settings.CELERY_BEAT_SCHEDULE).
+    """
+    try:
+        from triage.services.wellbeing_service import WellbeingService
+        from triage.services.assessment_engine import AssessmentEngine
+        from triage.models import TriggerSource
+
+        # Get all active users (clients only – peers have their own wellbeing
+        # via analytics; adapt as needed)
+        active_users = User.objects.filter(
+            is_active=True,
+            deleted_at__isnull=True,
+            role='client',        # only clients need wellbeing triage
+        ).exclude(
+            wellbeing_profile__needs_reassessment=False,
+        )
+
+        assessments_created = 0
+        for user in active_users:
+            try:
+                # Check if reassessment is truly needed (may have been handled already)
+                needs = WellbeingService.check_reassessment_needs(user)
+                if needs:
+                    AssessmentEngine.create_assessment(
+                        user=user,
+                        trigger_source=TriggerSource.SYSTEM,
+                        triggered_by=None,
+                        text_snippet="automated daily wellbeing reassessment",
+                    )
+                    assessments_created += 1
+            except Exception as inner_exc:
+                logger.error(
+                    "daily_wellbeing_check: failed for user %s: %s",
+                    user.pk, inner_exc,
+                )
+
+        logger.info(
+            "daily_wellbeing_check completed: %d assessments created for %d candidates.",
+            assessments_created, active_users.count(),
+        )
+    except Exception as exc:
+        logger.exception("daily_wellbeing_check task failed: %s", exc)
+        self.retry(exc=exc)
+
+
+# ---------------------------------------------------------------------------
+# 3. Process Escalation Rules (after assessment is created)
+# ---------------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    max_retries=3,
+    default_retry_delay=30,
+    queue="escalations",
+)
+def process_escalation_rules(self, assessment_id: str) -> None:
+    """
+    After a TriageAssessment is created (automatically), evaluate all active
+    EscalationRules against it and execute any that match.
+
+    Called by a signal or directly after assessment creation.
+    """
+    try:
+        from triage.models import TriageAssessment, EscalationRule
+        from triage.services.escalation_engine import EscalationEngine
+
+        assessment = TriageAssessment.objects.get(id=assessment_id)
+        rule = EscalationEngine.find_matching_rule(assessment)
+        if rule:
+            EscalationEngine.execute_rule(rule, assessment)
+            logger.info(
+                "Escalation rule '%s' executed for assessment %s",
+                rule.name, assessment_id,
+            )
+        else:
+            logger.debug("No matching escalation rule for assessment %s", assessment_id)
+    except TriageAssessment.DoesNotExist:
+        logger.warning("process_escalation_rules: assessment %s not found.", assessment_id)
+    except Exception as exc:
+        logger.exception("process_escalation_rules failed for %s: %s", assessment_id, exc)
+        self.retry(exc=exc)
+
+
+# ---------------------------------------------------------------------------
+# 4. Follow‑up Reminders (Celery Beat – every 15 minutes)
+# ---------------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    max_retries=1,
+    default_retry_delay=60,
+    queue="periodic",
+)
+def send_follow_up_reminders(self) -> None:
+    """
+    Find overdue FollowUpTask records and send reminders to assigned moderators.
+    Uses the notification service to push an alert.
+
+    Called by Celery Beat.
+    """
+    try:
+        from triage.models import FollowUpTask
+        from notifications.services.notification_service import notify
+        from notifications.models import NotificationType, NotificationPriority
+
+        overdue = FollowUpTask.objects.select_related('assigned_to', 'user').filter(
+            status=FollowUpTask.FollowUpStatus.PENDING,
+            due_at__lt=timezone.now() + timezone.timedelta(minutes=15),   # about to be overdue
+        )
+
+        reminders_sent = 0
+        for task in overdue:
+            if task.assigned_to:
+                try:
+                    notify(
+                        recipient=task.assigned_to,
+                        notification_type=NotificationType.SYSTEM_ALERT,
+                        priority=NotificationPriority.HIGH,
+                        title="Overdue Follow‑Up",
+                        body=(
+                            f"Follow‑up task for user {task.user_id} "
+                            f"(Assessment {task.assessment_id}) is overdue."
+                        ),
+                        channel_data={
+                            "task_id": str(task.id),
+                            "assessment_id": str(task.assessment_id),
+                        },
+                    )
+                    reminders_sent += 1
+                except Exception as e:
+                    logger.error("Failed to send reminder for task %s: %s", task.id, e)
+            # If not assigned, skip – no one to notify.
+
+        logger.info("send_follow_up_reminders: sent %d reminders.", reminders_sent)
+    except Exception as exc:
+        logger.exception("send_follow_up_reminders failed: %s", exc)
+        self.retry(exc=exc)
+
+
+# ---------------------------------------------------------------------------
+# 5. Cleanup Old Safety Checks (Celery Beat – weekly)
+# ---------------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    max_retries=1,
+    queue="maintenance",
+)
+def cleanup_old_safety_checks(self, retention_days: int = 90) -> None:
+    """
+    Purge SafetyCheck records older than `retention_days`.
+    Safety checks are not needed for long‑term audit; we keep only for debugging.
+    """
+    try:
+        from triage.models import SafetyCheck
+        cutoff = timezone.now() - timezone.timedelta(days=retention_days)
+        deleted, _ = SafetyCheck.objects.filter(created_at__lt=cutoff).delete()
+        logger.info("cleanup_old_safety_checks: removed %d records.", deleted)
+    except Exception as exc:
+        logger.exception("cleanup_old_safety_checks failed: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# 6. Batch Intake Processing (useful if you bulk‑import historical data)
+# ---------------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    max_retries=2,
+    default_retry_delay=60,
+    queue="batch",
+)
+def process_batch_intakes(self, user_id_list: list[str], data_dict_list: list[dict]) -> None:
+    """
+    Process multiple intake assessments in bulk.
+    Used during migration or admin‑initiated re‑evaluation of a cohort.
+
+    Each item in `data_dict_list` corresponds to a user in `user_id_list`.
+    """
+    if len(user_id_list) != len(data_dict_list):
+        raise ValueError("user_id_list and data_dict_list must have the same length.")
+
+    from triage.services.intake_service import IntakeService
+
+    results = []
+    for user_id, data in zip(user_id_list, data_dict_list):
+        try:
+            user = User.objects.get(pk=user_id, is_active=True)
+            intake, assessment = IntakeService.process_intake(
+                user=user,
+                data=data,
+                conducted_by=None,   # system
+            )
+            results.append({"user_id": user_id, "intake_id": intake.id, "assessment_id": assessment.id})
+        except User.DoesNotExist:
+            results.append({"user_id": user_id, "error": "User not found"})
+        except Exception as exc:
+            logger.exception("Batch intake failed for user %s: %s", user_id, exc)
+            results.append({"user_id": user_id, "error": str(exc)})
+
+    logger.info("process_batch_intakes completed: %d successes.", len(results))
+    return results-e 
+
+===== ./apps.py =====
+
+from django.apps import AppConfig
+
+class TriageConfig(AppConfig):
+    default_auto_field = 'django.db.models.BigAutoField'
+    name = 'triage'
+    verbose_name = "Triage & Decision Engine"
+
+    def ready(self):
+        import triage.signals  # noqa-e 
+
+===== ./urls.py =====
+
+"""
+triage/urls.py
+"""
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+
+from triage.views import (
+    TriageAssessmentViewSet,
+    IntakeAssessmentViewSet,
+    SafetyCheckViewSet,
+    SafetyPlanViewSet,
+    EscalationViewSet,
+    FollowUpTaskViewSet,
+    RoutingDecisionViewSet,
+    EscalationRuleViewSet,
+    PathwayViewSet,
+    WellbeingProfileViewSet,
+    ConversationFlagViewSet,
+    EmergencyContactViewSet,
+)
+
+app_name = "triage"
+
+router = DefaultRouter()
+router.register(r'assessments', TriageAssessmentViewSet, basename='triage-assessment')
+router.register(r'intake', IntakeAssessmentViewSet, basename='triage-intake')
+router.register(r'safety-checks', SafetyCheckViewSet, basename='triage-safety-check')
+router.register(r'safety-plans', SafetyPlanViewSet, basename='triage-safety-plan')
+router.register(r'escalations', EscalationViewSet, basename='triage-escalation')
+router.register(r'follow-up-tasks', FollowUpTaskViewSet, basename='triage-follow-up')
+router.register(r'routing-decisions', RoutingDecisionViewSet, basename='triage-routing')
+router.register(r'escalation-rules', EscalationRuleViewSet, basename='triage-escalation-rule')
+router.register(r'pathways', PathwayViewSet, basename='triage-pathway')
+router.register(r'wellbeing', WellbeingProfileViewSet, basename='triage-wellbeing')
+router.register(r'flags', ConversationFlagViewSet, basename='triage-flag')
+router.register(r'emergency-contacts', EmergencyContactViewSet, basename='triage-emergency-contact')
+
+urlpatterns = [
+    path('', include(router.urls)),
+]-e 
+
+===== ./migrations/__init__.py =====
+
+-e 
+
+===== ./migrations/0001_initial.py =====
+
+# Generated by Django 6.0.5 on 2026-05-13 19:53
+
+import django.core.validators
+import django.db.models.deletion
+import django.utils.timezone
+import uuid
+from django.conf import settings
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    initial = True
+
+    dependencies = [
+        ('users', '0002_peerprofile_accepts_vent_sessions_and_more'),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations = [
+        migrations.CreateModel(
+            name='EscalationRule',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('name', models.CharField(max_length=100, unique=True)),
+                ('description', models.TextField(blank=True)),
+                ('risk_level', models.CharField(choices=[('none', 'No risk'), ('low', 'Low risk'), ('moderate', 'Moderate risk'), ('high', 'High risk'), ('critical', 'Critical – immediate intervention required')], help_text='Minimum risk level to trigger this rule.', max_length=15)),
+                ('severity', models.CharField(blank=True, choices=[('mild', 'Mild distress'), ('moderate', 'Moderate distress'), ('severe', 'Severe distress'), ('extreme', 'Extreme distress – potential crisis')], help_text='Minimum severity to trigger, if any.', max_length=15, null=True)),
+                ('require_peer_report', models.BooleanField(default=False)),
+                ('require_self_harm_signal', models.BooleanField(default=False)),
+                ('require_suicide_signal', models.BooleanField(default=False)),
+                ('route_to', models.CharField(choices=[('peer', 'Peer support'), ('professional', 'Professional therapist/counsellor'), ('crisis_line', 'Immediate crisis line'), ('self_help', 'Self‑help resources'), ('moderator', 'Escalate to human moderator')], default='moderator', max_length=20)),
+                ('create_crisis_event', models.BooleanField(default=True)),
+                ('notify_moderators', models.BooleanField(default=True)),
+                ('notify_emergency_contacts', models.BooleanField(default=False)),
+                ('is_active', models.BooleanField(db_index=True, default=True)),
+                ('priority', models.PositiveSmallIntegerField(default=0)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'escalation rule',
+                'verbose_name_plural': 'escalation rules',
+                'ordering': ['priority'],
+            },
+        ),
+        migrations.CreateModel(
+            name='WellbeingProfile',
+            fields=[
+                ('user', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, primary_key=True, related_name='wellbeing_profile', serialize=False, to=settings.AUTH_USER_MODEL)),
+                ('current_mood_score', models.FloatField(blank=True, null=True, validators=[django.core.validators.MinValueValidator(1.0), django.core.validators.MaxValueValidator(10.0)])),
+                ('mood_trend', models.CharField(blank=True, choices=[('improving', 'Improving'), ('stable', 'Stable'), ('declining', 'Declining')], max_length=20, null=True)),
+                ('average_sleep_hours', models.FloatField(blank=True, null=True)),
+                ('energy_level', models.IntegerField(blank=True, null=True, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(10)])),
+                ('stress_level', models.IntegerField(blank=True, null=True, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(10)])),
+                ('risk_level', models.CharField(choices=[('none', 'No risk'), ('low', 'Low risk'), ('moderate', 'Moderate risk'), ('high', 'High risk'), ('critical', 'Critical – immediate intervention required')], db_index=True, default='none', max_length=15)),
+                ('last_assessment_at', models.DateTimeField(blank=True, null=True)),
+                ('last_journal_entry_at', models.DateTimeField(blank=True, null=True)),
+                ('last_session_at', models.DateTimeField(blank=True, null=True)),
+                ('crisis_count_7d', models.PositiveIntegerField(default=0)),
+                ('crisis_count_30d', models.PositiveIntegerField(default=0)),
+                ('needs_reassessment', models.BooleanField(db_index=True, default=False)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'wellbeing profile',
+                'verbose_name_plural': 'wellbeing profiles',
+            },
+        ),
+        migrations.CreateModel(
+            name='ConversationFlag',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('room_id', models.UUIDField(db_index=True)),
+                ('reason', models.CharField(choices=[('crisis_language', 'Crisis language detected'), ('self_harm', 'Self‑harm mentioned'), ('suicide', 'Suicide mentioned'), ('abusive', 'Abusive or harmful behaviour'), ('other', 'Other concern')], max_length=30)),
+                ('description', models.TextField(blank=True)),
+                ('is_resolved', models.BooleanField(db_index=True, default=False)),
+                ('resolved_at', models.DateTimeField(blank=True, null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('raised_by', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='flags_raised', to=settings.AUTH_USER_MODEL)),
+                ('resolved_by', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='flags_resolved', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'conversation flag',
+                'verbose_name_plural': 'conversation flags',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='CrisisEvent',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('event_type', models.CharField(choices=[('crisis_detected', 'Crisis detected'), ('self_harm_risk', 'Self‑harm risk'), ('suicide_risk', 'Suicide risk'), ('emergency_contacted', 'External help contacted'), ('safety_plan_activated', 'Safety plan activated'), ('user_panic', 'Panic button pressed'), ('moderator_escalated', 'Escalated to moderator')], max_length=30)),
+                ('risk_level_at_time', models.CharField(choices=[('none', 'No risk'), ('low', 'Low risk'), ('moderate', 'Moderate risk'), ('high', 'High risk'), ('critical', 'Critical – immediate intervention required')], max_length=15)),
+                ('description', models.TextField(help_text='Human‑readable summary – never raw user content.')),
+                ('action_taken', models.TextField(blank=True)),
+                ('external_ref', models.CharField(blank=True, help_text='Case number or reference from external services.', max_length=200)),
+                ('occurred_at', models.DateTimeField(db_index=True, default=django.utils.timezone.now)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('supersedes', models.OneToOneField(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='superseded_by', to='triage.crisisevent')),
+                ('user', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='crisis_events', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'crisis event',
+                'verbose_name_plural': 'crisis events',
+                'ordering': ['-occurred_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='EmergencyContact',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('name', models.CharField(max_length=255)),
+                ('phone', models.CharField(max_length=20)),
+                ('relationship', models.CharField(max_length=100)),
+                ('is_primary', models.BooleanField(default=False)),
+                ('notes', models.TextField(blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='emergency_contacts', to=settings.AUTH_USER_MODEL)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='IntakeAssessment',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('feeling_anxious', models.BooleanField(default=False)),
+                ('feeling_depressed', models.BooleanField(default=False)),
+                ('feeling_stressed', models.BooleanField(default=False)),
+                ('feeling_lonely', models.BooleanField(default=False)),
+                ('feeling_hopeless', models.BooleanField(default=False)),
+                ('feeling_angry', models.BooleanField(default=False)),
+                ('thoughts_self_harm', models.BooleanField(default=False)),
+                ('thoughts_suicide', models.BooleanField(default=False)),
+                ('has_plan', models.BooleanField(default=False)),
+                ('has_means', models.BooleanField(default=False)),
+                ('wants_peer_support', models.BooleanField(default=False)),
+                ('wants_professional_support', models.BooleanField(default=False)),
+                ('wants_crisis_resources', models.BooleanField(default=False)),
+                ('has_support_network', models.BooleanField(default=False)),
+                ('has_safety_plan', models.BooleanField(default=False)),
+                ('notes', models.TextField(blank=True)),
+                ('completed_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('conducted_by', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='intake_conducted', to=settings.AUTH_USER_MODEL)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='intake_assessments', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'intake assessment',
+                'verbose_name_plural': 'intake assessments',
+                'ordering': ['-completed_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='Pathway',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('name', models.CharField(max_length=200)),
+                ('description', models.TextField(blank=True)),
+                ('is_active', models.BooleanField(db_index=True, default=True)),
+                ('started_at', models.DateTimeField(auto_now_add=True)),
+                ('completed_at', models.DateTimeField(blank=True, null=True)),
+                ('created_by', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='created_pathways', to=settings.AUTH_USER_MODEL)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='care_pathways', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'care pathway',
+                'verbose_name_plural': 'care pathways',
+                'ordering': ['-started_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='SafetyPlan',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('is_archived', models.BooleanField(db_index=True, default=False)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('created_by', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='created_safety_plans', to=settings.AUTH_USER_MODEL)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='safety_plans', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'safety plan',
+                'verbose_name_plural': 'safety plans',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='SafetyPlanVersion',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('version_number', models.PositiveIntegerField()),
+                ('warning_signs', models.TextField(blank=True)),
+                ('coping_strategies', models.TextField(blank=True)),
+                ('people_places', models.TextField(blank=True)),
+                ('professionals', models.TextField(blank=True)),
+                ('environment_safety', models.TextField(blank=True)),
+                ('reasons_to_live', models.TextField(blank=True)),
+                ('approved', models.BooleanField(default=True)),
+                ('notes', models.TextField(blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('created_by', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='safety_plan_versions_created', to=settings.AUTH_USER_MODEL)),
+                ('plan', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='versions', to='triage.safetyplan')),
+            ],
+            options={
+                'verbose_name': 'safety plan version',
+                'verbose_name_plural': 'safety plan versions',
+                'ordering': ['plan', '-version_number'],
+                'unique_together': {('plan', 'version_number')},
+            },
+        ),
+        migrations.AddField(
+            model_name='safetyplan',
+            name='active_version',
+            field=models.OneToOneField(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='active_for_plan', to='triage.safetyplanversion'),
+        ),
+        migrations.CreateModel(
+            name='TriageAssessment',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('trigger_source', models.CharField(choices=[('journal', 'Journal entry flagged'), ('session_flag', 'Flagged during a session'), ('self_check', 'User self‑check‑in'), ('moderator', 'Moderator initiated'), ('peer_report', 'Peer reported concern'), ('system', 'Automated system sweep (daily wellbeing check)')], db_index=True, max_length=20)),
+                ('trigger_event_id', models.CharField(blank=True, help_text='UUID of the triggering event (journal entry, session, etc.)', max_length=255)),
+                ('text_snippet', models.TextField(blank=True, help_text='Anonymised text snippet used for analysis. Max 1000 chars.')),
+                ('mood_score', models.PositiveSmallIntegerField(blank=True, help_text='1–10 mood score if provided (from journal mood log).', null=True, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(10)])),
+                ('energy_level', models.PositiveSmallIntegerField(blank=True, null=True, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(10)])),
+                ('algorithmic_risk', models.CharField(choices=[('none', 'No risk'), ('low', 'Low risk'), ('moderate', 'Moderate risk'), ('high', 'High risk'), ('critical', 'Critical – immediate intervention required')], db_index=True, default='none', max_length=15)),
+                ('algorithmic_severity', models.CharField(blank=True, choices=[('mild', 'Mild distress'), ('moderate', 'Moderate distress'), ('severe', 'Severe distress'), ('extreme', 'Extreme distress – potential crisis')], max_length=15, null=True)),
+                ('confidence_score', models.FloatField(blank=True, help_text='Overall confidence of the algorithmic assessment (0‑1).', null=True, validators=[django.core.validators.MinValueValidator(0.0), django.core.validators.MaxValueValidator(1.0)])),
+                ('risk_factors', models.JSONField(default=list, help_text='List of identified risk factors, e.g. suicidal_ideation, self_harm.')),
+                ('override_risk', models.CharField(blank=True, choices=[('none', 'No risk'), ('low', 'Low risk'), ('moderate', 'Moderate risk'), ('high', 'High risk'), ('critical', 'Critical – immediate intervention required')], max_length=15, null=True)),
+                ('override_severity', models.CharField(blank=True, choices=[('mild', 'Mild distress'), ('moderate', 'Moderate distress'), ('severe', 'Severe distress'), ('extreme', 'Extreme distress – potential crisis')], max_length=15, null=True)),
+                ('override_reason', models.TextField(blank=True)),
+                ('overridden_at', models.DateTimeField(blank=True, null=True)),
+                ('resolution_status', models.CharField(choices=[('open', 'Open'), ('escalated', 'Escalated'), ('routed', 'Routed to support'), ('resolved', 'Resolved')], db_index=True, default='open', max_length=20)),
+                ('resolved_at', models.DateTimeField(blank=True, null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('soft_deleted_at', models.DateTimeField(blank=True, null=True)),
+                ('overridden_by', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='triage_overrides', to=settings.AUTH_USER_MODEL)),
+                ('triggered_by', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='triages_triggered', to=settings.AUTH_USER_MODEL)),
+                ('user', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='triage_assessments', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'triage assessment',
+                'verbose_name_plural': 'triage assessments',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='RoutingDecision',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('route', models.CharField(choices=[('peer', 'Peer support'), ('professional', 'Professional therapist/counsellor'), ('crisis_line', 'Immediate crisis line'), ('self_help', 'Self‑help resources'), ('moderator', 'Escalate to human moderator')], db_index=True, max_length=20)),
+                ('reason', models.TextField(help_text='Explanation of why this route was chosen.')),
+                ('confidence', models.FloatField(default=0.0)),
+                ('is_automatic', models.BooleanField(default=True, help_text='Whether this decision was made automatically or after moderator review.')),
+                ('referral_info', models.JSONField(blank=True, help_text='Details about the professional referral (e.g., provider name, contact).', null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('recommended_peer', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='routing_recommendations', to='users.peerprofile')),
+                ('assessment', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='routing_decision', to='triage.triageassessment')),
+            ],
+            options={
+                'verbose_name': 'routing decision',
+                'verbose_name_plural': 'routing decisions',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='ModerationEscalation',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('status', models.CharField(choices=[('pending', 'Pending'), ('acknowledged', 'Acknowledged'), ('resolved', 'Resolved')], db_index=True, default='pending', max_length=20)),
+                ('notes', models.TextField(blank=True)),
+                ('acknowledged_at', models.DateTimeField(blank=True, null=True)),
+                ('resolved_at', models.DateTimeField(blank=True, null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('crisis_event', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='escalations', to='triage.crisisevent')),
+                ('moderator', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='moderation_escalations', to=settings.AUTH_USER_MODEL)),
+                ('assessment', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='escalations', to='triage.triageassessment')),
+            ],
+            options={
+                'verbose_name': 'moderation escalation',
+                'verbose_name_plural': 'moderation escalations',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='Intervention',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('intervention_type', models.CharField(choices=[('peer_session', 'Peer support session'), ('professional_referral', 'Professional referral'), ('crisis_line', 'Crisis hotline'), ('self_help', 'Self‑help resources'), ('journal_prompt', 'Suggest journal prompt'), ('safety_plan', 'Create or review safety plan'), ('wellbeing_check', 'Wellbeing check‑in')], max_length=30)),
+                ('description', models.TextField()),
+                ('is_completed', models.BooleanField(db_index=True, default=False)),
+                ('completed_at', models.DateTimeField(blank=True, null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='interventions', to=settings.AUTH_USER_MODEL)),
+                ('assessment', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='interventions', to='triage.triageassessment')),
+            ],
+            options={
+                'verbose_name': 'intervention',
+                'verbose_name_plural': 'interventions',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='FollowUpTask',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('status', models.CharField(choices=[('pending', 'Pending'), ('in_progress', 'In progress'), ('completed', 'Completed'), ('cancelled', 'Cancelled')], db_index=True, default='pending', max_length=20)),
+                ('notes', models.TextField(blank=True)),
+                ('due_at', models.DateTimeField(blank=True, null=True)),
+                ('completed_at', models.DateTimeField(blank=True, null=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('assigned_to', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='assigned_follow_up_tasks', to=settings.AUTH_USER_MODEL)),
+                ('user', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='follow_up_tasks', to=settings.AUTH_USER_MODEL)),
+                ('assessment', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='follow_up_tasks', to='triage.triageassessment')),
+            ],
+            options={
+                'verbose_name': 'follow-up task',
+                'verbose_name_plural': 'follow-up tasks',
+                'ordering': ['due_at'],
+            },
+        ),
+        migrations.AddField(
+            model_name='crisisevent',
+            name='assessment',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='crisis_events', to='triage.triageassessment'),
+        ),
+        migrations.CreateModel(
+            name='TriageAuditLog',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('action', models.CharField(max_length=100)),
+                ('target_type', models.CharField(max_length=100)),
+                ('target_id', models.CharField(max_length=255)),
+                ('metadata', models.JSONField(blank=True, default=dict)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('actor', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='triage_audit_logs', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'triage audit log',
+                'verbose_name_plural': 'triage audit logs',
+                'ordering': ['-created_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='PathwayStep',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('order', models.PositiveSmallIntegerField()),
+                ('status', models.CharField(choices=[('pending', 'Pending'), ('in_progress', 'In progress'), ('completed', 'Completed'), ('skipped', 'Skipped')], db_index=True, default='pending', max_length=20)),
+                ('due_at', models.DateTimeField(blank=True, null=True)),
+                ('completed_at', models.DateTimeField(blank=True, null=True)),
+                ('notes', models.TextField(blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('intervention', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='pathway_steps', to='triage.intervention')),
+                ('pathway', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='steps', to='triage.pathway')),
+            ],
+            options={
+                'verbose_name': 'pathway step',
+                'verbose_name_plural': 'pathway steps',
+                'ordering': ['pathway', 'order'],
+                'unique_together': {('pathway', 'order')},
+            },
+        ),
+        migrations.CreateModel(
+            name='SafetyCheck',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('room_id', models.UUIDField(db_index=True, help_text='The room where the message was sent.')),
+                ('message_id', models.UUIDField(blank=True, db_index=True, null=True)),
+                ('text_checked', models.TextField(help_text='The snippet that was analysed.')),
+                ('risk_level', models.CharField(choices=[('none', 'No risk'), ('low', 'Low risk'), ('moderate', 'Moderate risk'), ('high', 'High risk'), ('critical', 'Critical – immediate intervention required')], db_index=True, max_length=15)),
+                ('risk_score', models.FloatField(default=0.0)),
+                ('risk_factors', models.JSONField(default=list)),
+                ('action_taken', models.CharField(choices=[('none', 'No action'), ('warn_peer', 'Warned peer'), ('warn_client', 'Warned client'), ('escalate_moderator', 'Escalated to moderator'), ('block_session', 'Session blocked temporarily'), ('end_session', 'Session ended')], default='none', max_length=50)),
+                ('escalated', models.BooleanField(db_index=True, default=False)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('user', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='safety_checks', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'safety check',
+                'verbose_name_plural': 'safety checks',
+                'ordering': ['-created_at'],
+                'indexes': [models.Index(fields=['room_id', 'created_at'], name='triage_safe_room_id_92a06b_idx'), models.Index(fields=['user', 'created_at'], name='triage_safe_user_id_b0632e_idx')],
+            },
+        ),
+        migrations.AddIndex(
+            model_name='triageassessment',
+            index=models.Index(fields=['user', 'created_at'], name='triage_tria_user_id_3f62f0_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='triageassessment',
+            index=models.Index(fields=['resolution_status', 'created_at'], name='triage_tria_resolut_468f20_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='triageassessment',
+            index=models.Index(fields=['algorithmic_risk'], name='triage_tria_algorit_549684_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='triageassessment',
+            index=models.Index(fields=['trigger_source', 'created_at'], name='triage_tria_trigger_928fc5_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='routingdecision',
+            index=models.Index(fields=['assessment', 'route'], name='triage_rout_assessm_299f91_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='crisisevent',
+            index=models.Index(fields=['user', 'occurred_at'], name='triage_cris_user_id_d1f186_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='crisisevent',
+            index=models.Index(fields=['assessment'], name='triage_cris_assessm_9bd007_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='crisisevent',
+            index=models.Index(fields=['event_type', 'occurred_at'], name='triage_cris_event_t_035db3_idx'),
+        ),
+    ]
+-e 
+
+===== ./admin.py =====
+
+"""
+triage/admin.py
+
+Django admin configuration for all triage models.
+"""
+from django.contrib import admin
+from django.utils.translation import gettext_lazy as _
+from .models import (
+    TriageAssessment,
+    CrisisEvent,
+    SafetyPlan,
+    SafetyPlanVersion,
+    EmergencyContact,
+    ModerationEscalation,
+    FollowUpTask,
+    TriageAuditLog,
+    IntakeAssessment,
+    RoutingDecision,
+    EscalationRule,
+    SafetyCheck,
+    Intervention,
+    Pathway,
+    PathwayStep,
+    WellbeingProfile,
+    ConversationFlag,
+)
+
+# ---------------------------------------------------------------------------
+# Inlines
+# ---------------------------------------------------------------------------
+class SafetyPlanVersionInline(admin.TabularInline):
+    model = SafetyPlanVersion
+    extra = 0
+    fields = ['version_number', 'approved', 'created_at']
+    readonly_fields = ['created_at']
+    show_change_link = True
+
+
+class PathwayStepInline(admin.TabularInline):
+    model = PathwayStep
+    extra = 0
+    fields = ['order', 'intervention', 'status', 'due_at', 'completed_at']
+    readonly_fields = ['completed_at']
+    show_change_link = True
+
+
+# ---------------------------------------------------------------------------
+# Triage Assessment
+# ---------------------------------------------------------------------------
+@admin.register(TriageAssessment)
+class TriageAssessmentAdmin(admin.ModelAdmin):
+    list_display = [
+        'id', 'user_email', 'trigger_source', 'effective_risk',
+        'resolution_status', 'created_at',
+    ]
+    list_filter = [
+        'algorithmic_risk', 'override_risk', 'resolution_status',
+        'trigger_source', 'created_at',
+    ]
+    search_fields = ['user__email', 'trigger_event_id']
+    readonly_fields = [
+        'id', 'algorithmic_risk', 'algorithmic_severity',
+        'confidence_score', 'risk_factors', 'created_at', 'updated_at',
+    ]
+    fieldsets = (
+        (_('User & Context'), {
+            'fields': ('user', 'trigger_source', 'trigger_event_id', 'triggered_by'),
+        }),
+        (_('Input Data'), {
+            'fields': ('text_snippet', 'mood_score', 'energy_level'),
+        }),
+        (_('Algorithmic Result'), {
+            'fields': ('algorithmic_risk', 'algorithmic_severity', 'confidence_score', 'risk_factors'),
+        }),
+        (_('Human Override'), {
+            'fields': ('override_risk', 'override_severity', 'override_reason', 'overridden_by', 'overridden_at'),
+        }),
+        (_('Resolution'), {
+            'fields': ('resolution_status', 'resolved_at'),
+        }),
+        (_('Metadata'), {
+            'fields': ('id', 'created_at', 'updated_at', 'soft_deleted_at'),
+        }),
+    )
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    @admin.display(description=_('Effective Risk'), ordering='override_risk')
+    def effective_risk(self, obj):
+        return obj.effective_risk
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+# ---------------------------------------------------------------------------
+# Crisis Event
+# ---------------------------------------------------------------------------
+@admin.register(CrisisEvent)
+class CrisisEventAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'event_type', 'risk_level_at_time', 'occurred_at']
+    list_filter = ['event_type', 'risk_level_at_time', 'occurred_at']
+    search_fields = ['user__email', 'description']
+    readonly_fields = ['id', 'created_at']
+    fieldsets = (
+        (_('Identity'), {
+            'fields': ('user', 'assessment'),
+        }),
+        (_('Event Details'), {
+            'fields': ('event_type', 'risk_level_at_time', 'description', 'action_taken', 'external_ref'),
+        }),
+        (_('Correction Chain'), {
+            'fields': ('supersedes',),
+        }),
+        (_('Timestamps'), {
+            'fields': ('occurred_at', 'created_at'),
+        }),
+    )
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user', 'assessment')
+
+
+# ---------------------------------------------------------------------------
+# Safety Plan
+# ---------------------------------------------------------------------------
+@admin.register(SafetyPlan)
+class SafetyPlanAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'active_version_number', 'is_archived', 'created_at']
+    list_filter = ['is_archived', 'created_at']
+    search_fields = ['user__email']
+    readonly_fields = ['id', 'created_at', 'updated_at']
+    inlines = [SafetyPlanVersionInline]
+    fieldsets = (
+        (_('Owner'), {
+            'fields': ('user', 'created_by'),
+        }),
+        (_('Active Version'), {
+            'fields': ('active_version',),
+        }),
+        (_('Status'), {
+            'fields': ('is_archived',),
+        }),
+        (_('Timestamps'), {
+            'fields': ('id', 'created_at', 'updated_at'),
+        }),
+    )
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    @admin.display(description=_('Active Version'))
+    def active_version_number(self, obj):
+        return obj.active_version.version_number if obj.active_version else '—'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user', 'active_version')
+
+
+@admin.register(SafetyPlanVersion)
+class SafetyPlanVersionAdmin(admin.ModelAdmin):
+    list_display = ['plan_id', 'version_number', 'approved', 'created_at']
+    list_filter = ['approved', 'created_at']
+    search_fields = ['plan__user__email']
+    readonly_fields = ['created_at']
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('plan__user')
+
+
+# ---------------------------------------------------------------------------
+# Emergency Contact
+# ---------------------------------------------------------------------------
+@admin.register(EmergencyContact)
+class EmergencyContactAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'relationship', 'is_primary', 'created_at']
+    list_filter = ['is_primary']
+    search_fields = ['user__email', 'contact_name']
+    readonly_fields = ['id', 'created_at', 'updated_at']
+    fieldsets = (
+        (_('Owner'), {
+            'fields': ('user',),
+        }),
+        (_('Contact Info'), {
+            'fields': ('contact_name', 'relationship', 'phone', 'email'),
+        }),
+        (_('Preferences'), {
+            'fields': ('is_primary', 'can_be_contacted_in_crisis'),
+        }),
+        (_('Consent'), {
+            'fields': ('consent_version', 'consent_given_at', 'consent_withdrawn_at'),
+        }),
+        (_('Metadata'), {
+            'fields': ('id', 'soft_deleted_at', 'created_at', 'updated_at'),
+        }),
+    )
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+# ---------------------------------------------------------------------------
+# Moderation Escalation
+# ---------------------------------------------------------------------------
+@admin.register(ModerationEscalation)
+class ModerationEscalationAdmin(admin.ModelAdmin):
+    list_display = ['id', 'assessment_id', 'status', 'moderator_email', 'created_at']
+    list_filter = ['status', 'created_at']
+    search_fields = ['assessment__user__email', 'moderator__email']
+    readonly_fields = ['id', 'created_at']
+
+    @admin.display(description=_('Moderator'), ordering='moderator__email')
+    def moderator_email(self, obj):
+        return obj.moderator.email if obj.moderator else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('assessment__user', 'moderator')
+
+
+# ---------------------------------------------------------------------------
+# Follow‑up Task
+# ---------------------------------------------------------------------------
+@admin.register(FollowUpTask)
+class FollowUpTaskAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'assigned_to_email', 'due_at', 'status']
+    list_filter = ['status', 'due_at']
+    search_fields = ['user__email', 'assigned_to__email']
+    readonly_fields = ['id', 'created_at', 'updated_at']
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    @admin.display(description=_('Assigned to'), ordering='assigned_to__email')
+    def assigned_to_email(self, obj):
+        return obj.assigned_to.email if obj.assigned_to else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user', 'assigned_to')
+
+
+# ---------------------------------------------------------------------------
+# Intake Assessment
+# ---------------------------------------------------------------------------
+@admin.register(IntakeAssessment)
+class IntakeAssessmentAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'completed_at']
+    list_filter = ['completed_at']
+    search_fields = ['user__email']
+    readonly_fields = ['completed_at', 'updated_at']
+    fieldsets = (
+        (_('User'), {
+            'fields': ('user', 'conducted_by'),
+        }),
+        (_('Feelings'), {
+            'fields': ('feeling_anxious', 'feeling_depressed', 'feeling_stressed',
+                       'feeling_lonely', 'feeling_hopeless', 'feeling_angry'),
+        }),
+        (_('Risk Indicators'), {
+            'fields': ('thoughts_self_harm', 'thoughts_suicide', 'has_plan', 'has_means'),
+        }),
+        (_('Support Needs'), {
+            'fields': ('wants_peer_support', 'wants_professional_support', 'wants_crisis_resources',
+                       'has_support_network', 'has_safety_plan'),
+        }),
+        (_('Notes'), {
+            'fields': ('notes',),
+        }),
+        (_('Timestamps'), {
+            'fields': ('completed_at', 'updated_at'),
+        }),
+    )
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+# ---------------------------------------------------------------------------
+# Routing Decision
+# ---------------------------------------------------------------------------
+@admin.register(RoutingDecision)
+class RoutingDecisionAdmin(admin.ModelAdmin):
+    list_display = ['id', 'assessment_id', 'route', 'is_automatic', 'created_at']
+    list_filter = ['route', 'is_automatic', 'created_at']
+    search_fields = ['assessment__user__email']
+    readonly_fields = ['created_at', 'updated_at']
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('assessment')
+
+
+# ---------------------------------------------------------------------------
+# Escalation Rule
+# ---------------------------------------------------------------------------
+@admin.register(EscalationRule)
+class EscalationRuleAdmin(admin.ModelAdmin):
+    list_display = ['name', 'risk_level', 'severity', 'route_to', 'is_active', 'priority']
+    list_filter = ['is_active', 'risk_level', 'route_to']
+    search_fields = ['name', 'description']
+    readonly_fields = ['created_at', 'updated_at']
+    fieldsets = (
+        (_('Rule Definition'), {
+            'fields': ('name', 'description', 'is_active', 'priority'),
+        }),
+        (_('Conditions'), {
+            'fields': ('risk_level', 'severity', 'require_peer_report',
+                       'require_self_harm_signal', 'require_suicide_signal'),
+        }),
+        (_('Actions'), {
+            'fields': ('route_to', 'create_crisis_event', 'notify_moderators',
+                       'notify_emergency_contacts'),
+        }),
+        (_('Timestamps'), {
+            'fields': ('created_at', 'updated_at'),
+        }),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Safety Check
+# ---------------------------------------------------------------------------
+@admin.register(SafetyCheck)
+class SafetyCheckAdmin(admin.ModelAdmin):
+    list_display = ['id', 'room_id', 'user_email', 'risk_level', 'action_taken', 'created_at']
+    list_filter = ['risk_level', 'action_taken', 'escalated', 'created_at']
+    search_fields = ['user__email', 'room_id']
+    readonly_fields = ['created_at']
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+# ---------------------------------------------------------------------------
+# Intervention
+# ---------------------------------------------------------------------------
+@admin.register(Intervention)
+class InterventionAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'intervention_type', 'is_completed', 'created_at']
+    list_filter = ['intervention_type', 'is_completed', 'created_at']
+    search_fields = ['user__email', 'description']
+    readonly_fields = ['created_at', 'updated_at']
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+# ---------------------------------------------------------------------------
+# Pathway & Steps
+# ---------------------------------------------------------------------------
+@admin.register(Pathway)
+class PathwayAdmin(admin.ModelAdmin):
+    list_display = ['id', 'user_email', 'name', 'is_active', 'started_at']
+    list_filter = ['is_active', 'started_at']
+    search_fields = ['user__email', 'name']
+    readonly_fields = ['started_at']
+    inlines = [PathwayStepInline]
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+@admin.register(PathwayStep)
+class PathwayStepAdmin(admin.ModelAdmin):
+    list_display = ['id', 'pathway_id', 'order', 'intervention_type', 'status', 'due_at']
+    list_filter = ['status', 'due_at']
+    readonly_fields = ['created_at', 'updated_at']
+
+    @admin.display(description=_('Intervention type'))
+    def intervention_type(self, obj):
+        return obj.intervention.intervention_type if obj.intervention else '—'
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('pathway', 'intervention')
+
+
+# ---------------------------------------------------------------------------
+# Wellbeing Profile
+# ---------------------------------------------------------------------------
+@admin.register(WellbeingProfile)
+class WellbeingProfileAdmin(admin.ModelAdmin):
+    list_display = ['user_email', 'current_mood_score', 'risk_level', 'needs_reassessment', 'updated_at']
+    list_filter = ['risk_level', 'needs_reassessment']
+    search_fields = ['user__email']
+    readonly_fields = ['updated_at']
+
+    @admin.display(description=_('User email'), ordering='user__email')
+    def user_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('user')
+
+
+# ---------------------------------------------------------------------------
+# Conversation Flag
+# ---------------------------------------------------------------------------
+@admin.register(ConversationFlag)
+class ConversationFlagAdmin(admin.ModelAdmin):
+    list_display = ['id', 'room_id', 'raised_by_email', 'reason', 'is_resolved', 'created_at']
+    list_filter = ['reason', 'is_resolved', 'created_at']
+    search_fields = ['raised_by__email', 'room_id', 'description']
+    readonly_fields = ['created_at']
+
+    @admin.display(description=_('Raised by'), ordering='raised_by__email')
+    def raised_by_email(self, obj):
+        return obj.raised_by.email if obj.raised_by else None
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('raised_by', 'resolved_by')
+
+
+# ---------------------------------------------------------------------------
+# Audit Log
+# ---------------------------------------------------------------------------
+@admin.register(TriageAuditLog)
+class TriageAuditLogAdmin(admin.ModelAdmin):
+    list_display = ['id', 'actor_email', 'action', 'target_type', 'target_id', 'created_at']
+    list_filter = ['action', 'target_type', 'created_at']
+    search_fields = ['actor__email', 'target_id']
+    readonly_fields = ['id', 'created_at']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description=_('Actor'), ordering='actor__email')
+    def actor_email(self, obj):
+        return obj.actor.email if obj.actor else 'system'-e 
+
+===== ./models/safety.py =====
+
+"""
+triage/models/safety.py
+
+Crisis events and safety plans.
+
+CrisisEvent is an immutable audit record of a crisis incident.
+SafetyPlan and SafetyPlanVersion store personalised safety plans,
+versioned for full history.
+"""
+from __future__ import annotations
+from .assessment import RiskLevel
+import uuid
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class CrisisEvent(models.Model):
+    """
+    Immutable record of a crisis incident.
+    Once created, fields are never updated.
+    """
+
+    class EventType(models.TextChoices):
+        CRISIS_DETECTED = "crisis_detected", _("Crisis detected")
+        SELF_HARM_RISK = "self_harm_risk", _("Self‑harm risk")
+        SUICIDE_RISK = "suicide_risk", _("Suicide risk")
+        EMERGENCY_CONTACTED = "emergency_contacted", _("External help contacted")
+        SAFETY_PLAN_ACTIVATED = "safety_plan_activated", _("Safety plan activated")
+        USER_PANIC = "user_panic", _("Panic button pressed")
+        MODERATOR_ESCALATED = "moderator_escalated", _("Escalated to moderator")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="crisis_events",
+    )
+    assessment = models.ForeignKey(
+        "TriageAssessment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="crisis_events",
+    )
+    event_type = models.CharField(max_length=30, choices=EventType.choices)
+    risk_level_at_time = models.CharField(max_length=15, choices=RiskLevel.choices)
+
+    description = models.TextField(
+        help_text=_("Human‑readable summary – never raw user content.")
+    )
+    action_taken = models.TextField(blank=True)
+    external_ref = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text=_("Case number or reference from external services."),
+    )
+
+    # Chain of corrections
+    supersedes = models.OneToOneField(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="superseded_by",
+    )
+
+    occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("crisis event")
+        verbose_name_plural = _("crisis events")
+        ordering = ["-occurred_at"]
+        indexes = [
+            models.Index(fields=["user", "occurred_at"]),
+            models.Index(fields=["assessment"]),
+            models.Index(fields=["event_type", "occurred_at"]),
+        ]
+
+    def __str__(self):
+        return f"CrisisEvent {self.id} – {self.event_type} for {self.user_id}"
+
+
+class SafetyPlan(models.Model):
+    """
+    A personalised safety plan for a user.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="safety_plans"
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="created_safety_plans",
+    )
+    active_version = models.OneToOneField(
+        "SafetyPlanVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_for_plan",
+    )
+    is_archived = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("safety plan")
+        verbose_name_plural = _("safety plans")
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"SafetyPlan {self.id} for {self.user_id}"
+
+
+class SafetyPlanVersion(models.Model):
+    """
+    Immutable version of a safety plan.
+    """
+
+    plan = models.ForeignKey(
+        SafetyPlan, on_delete=models.CASCADE, related_name="versions"
+    )
+    version_number = models.PositiveIntegerField()
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="safety_plan_versions_created",
+    )
+
+    warning_signs = models.TextField(blank=True)
+    coping_strategies = models.TextField(blank=True)
+    people_places = models.TextField(blank=True)
+    professionals = models.TextField(blank=True)
+    environment_safety = models.TextField(blank=True)
+    reasons_to_live = models.TextField(blank=True)
+
+    approved = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("safety plan version")
+        verbose_name_plural = _("safety plan versions")
+        unique_together = [("plan", "version_number")]
+        ordering = ["plan", "-version_number"]
+
+    def __str__(self):
+        return f"SafetyPlanVersion v{self.version_number} for plan {self.plan_id}"
+class EmergencyContact(models.Model):
+    """
+    Emergency contact information for a user.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="emergency_contacts",
+    )
+    name = models.CharField(max_length=255)
+    phone = models.CharField(max_length=20)
+    relationship = models.CharField(max_length=100)
+    is_primary = models.BooleanField(default=False)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.relationship}) for {self.user_id}"-e 
+
+===== ./models/moderation.py =====
+
+"""
+triage/models/moderation.py
+
+Moderation escalations, follow-up tasks, and audit logs.
+"""
+from __future__ import annotations
+
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class ModerationEscalation(models.Model):
+
+    class EscalationStatus(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        ACKNOWLEDGED = "acknowledged", _("Acknowledged")
+        RESOLVED = "resolved", _("Resolved")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    assessment = models.ForeignKey(
+        "TriageAssessment",
+        on_delete=models.CASCADE,
+        related_name="escalations",
+    )
+    crisis_event = models.ForeignKey(
+        "CrisisEvent",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="escalations",
+    )
+    moderator = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="moderation_escalations",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=EscalationStatus.choices,
+        default=EscalationStatus.PENDING,
+        db_index=True,
+    )
+    notes = models.TextField(blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("moderation escalation")
+        verbose_name_plural = _("moderation escalations")
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Escalation {self.id} – {self.status}"
+
+    def acknowledge(self, moderator):
+        self.moderator = moderator
+        self.status = self.EscalationStatus.ACKNOWLEDGED
+        self.acknowledged_at = timezone.now()
+        self.save(update_fields=["moderator", "status", "acknowledged_at"])
+
+    def resolve(self, notes=""):
+        self.status = self.EscalationStatus.RESOLVED
+        self.notes = notes
+        self.resolved_at = timezone.now()
+        self.save(update_fields=["status", "notes", "resolved_at"])
+
+
+class FollowUpTask(models.Model):
+
+    class FollowUpStatus(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        IN_PROGRESS = "in_progress", _("In progress")
+        COMPLETED = "completed", _("Completed")
+        CANCELLED = "cancelled", _("Cancelled")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="follow_up_tasks",
+    )
+    assessment = models.ForeignKey(
+        "TriageAssessment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="follow_up_tasks",
+    )
+    assigned_to = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_follow_up_tasks",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=FollowUpStatus.choices,
+        default=FollowUpStatus.PENDING,
+        db_index=True,
+    )
+    notes = models.TextField(blank=True)
+    due_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("follow-up task")
+        verbose_name_plural = _("follow-up tasks")
+        ordering = ["due_at"]
+
+    def __str__(self):
+        return f"FollowUpTask {self.id} – {self.status}"
+
+    def complete(self, notes=""):
+        self.status = self.FollowUpStatus.COMPLETED
+        self.notes = notes
+        self.completed_at = timezone.now()
+        self.save(update_fields=["status", "notes", "completed_at", "updated_at"])
+
+
+class TriageAuditLog(models.Model):
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="triage_audit_logs",
+    )
+    action = models.CharField(max_length=100)
+    target_type = models.CharField(max_length=100)
+    target_id = models.CharField(max_length=255)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("triage audit log")
+        verbose_name_plural = _("triage audit logs")
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"AuditLog {self.id} – {self.action} on {self.target_type}:{self.target_id}"-e 
+
+===== ./models/pathway.py =====
+
+"""
+triage/models/pathway.py
+
+Adaptive care pathways.
+"""
+from __future__ import annotations
+
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class Pathway(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="care_pathways"
+    )
+    name = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="created_pathways",
+    )
+
+    class Meta:
+        verbose_name = _("care pathway")
+        verbose_name_plural = _("care pathways")
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"Pathway {self.id} for {self.user_id}: {self.name}"
+
+    def complete(self):
+        self.is_active = False
+        self.completed_at = timezone.now()
+        self.save(update_fields=["is_active", "completed_at"])
+
+
+class PathwayStep(models.Model):
+    class StepStatus(models.TextChoices):
+        PENDING = "pending", _("Pending")
+        IN_PROGRESS = "in_progress", _("In progress")
+        COMPLETED = "completed", _("Completed")
+        SKIPPED = "skipped", _("Skipped")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    pathway = models.ForeignKey(
+        Pathway, on_delete=models.CASCADE, related_name="steps"
+    )
+    order = models.PositiveSmallIntegerField()
+    intervention = models.ForeignKey(
+        "Intervention",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pathway_steps",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=StepStatus.choices,
+        default=StepStatus.PENDING,
+        db_index=True,
+    )
+    due_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("pathway step")
+        verbose_name_plural = _("pathway steps")
+        ordering = ["pathway", "order"]
+        unique_together = [("pathway", "order")]
+
+    def __str__(self):
+        return f"Step {self.order} of pathway {self.pathway_id}: {self.status}"-e 
+
+===== ./models/__init__.py =====
+
+from .assessment import (
+    TriageAssessment,
+    RiskLevel,
+    SeverityScale,
+    TriggerSource,
+)
+from .flags import ConversationFlag
+from .intake import IntakeAssessment
+from .intervention import Intervention
+from .moderation import ModerationEscalation, FollowUpTask, TriageAuditLog
+from .pathway import Pathway, PathwayStep
+from .routing import RoutingDecision, EscalationRule, SupportRoute
+from .safety import CrisisEvent, SafetyPlan, SafetyPlanVersion, EmergencyContact
+from .safety_check import SafetyCheck
+from .wellbeing import WellbeingProfile
+
+__all__ = [
+    'TriageAssessment',
+    'RiskLevel',
+    'SeverityScale',
+    'TriggerSource',
+    'ConversationFlag',
+    'IntakeAssessment',
+    'Intervention',
+    'ModerationEscalation',
+    'FollowUpTask',
+    'TriageAuditLog',
+    'Pathway',
+    'PathwayStep',
+    'RoutingDecision',
+    'EscalationRule',
+    'SupportRoute',
+    'CrisisEvent',
+    'SafetyPlan',
+    'SafetyPlanVersion',
+    'EmergencyContact',
+    'SafetyCheck',
+    'WellbeingProfile',
+]-e 
+
+===== ./models/safety_check.py =====
+
+"""
+triage/models/safety_check.py
+
+Real‑time conversation safety checks.
+
+These are triggered during chat sessions to detect risk language
+and automatically warn participants or escalate.
+"""
+from __future__ import annotations
+from .assessment import RiskLevel
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class SafetyCheck(models.Model):
+    """
+    A single safety check on a message (or set of messages) within a room.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room_id = models.UUIDField(db_index=True, help_text=_("The room where the message was sent."))
+    message_id = models.UUIDField(null=True, blank=True, db_index=True)
+    user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="safety_checks",
+    )
+    text_checked = models.TextField(help_text=_("The snippet that was analysed."))
+
+    risk_level = models.CharField(max_length=15, choices=RiskLevel.choices, db_index=True)
+    risk_score = models.FloatField(default=0.0)
+    risk_factors = models.JSONField(default=list)
+
+    action_taken = models.CharField(
+        max_length=50,
+        choices=[
+            ("none", "No action"),
+            ("warn_peer", "Warned peer"),
+            ("warn_client", "Warned client"),
+            ("escalate_moderator", "Escalated to moderator"),
+            ("block_session", "Session blocked temporarily"),
+            ("end_session", "Session ended"),
+        ],
+        default="none",
+    )
+    escalated = models.BooleanField(default=False, db_index=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("safety check")
+        verbose_name_plural = _("safety checks")
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["room_id", "created_at"]),
+            models.Index(fields=["user", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"SafetyCheck {self.id} room={self.room_id} risk={self.risk_level}"-e 
+
+===== ./models/intervention.py =====
+
+"""
+triage/models/intervention.py
+
+Support recommendations and interventions generated by the triage engine.
+"""
+from __future__ import annotations
+
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class Intervention(models.Model):
+    """
+    A recommended or executed intervention for a user.
+    """
+
+    class InterventionType(models.TextChoices):
+        PEER_SESSION = "peer_session", _("Peer support session")
+        PROFESSIONAL_REFERRAL = "professional_referral", _("Professional referral")
+        CRISIS_LINE = "crisis_line", _("Crisis hotline")
+        SELF_HELP = "self_help", _("Self‑help resources")
+        JOURNAL_PROMPT = "journal_prompt", _("Suggest journal prompt")
+        SAFETY_PLAN = "safety_plan", _("Create or review safety plan")
+        WELLBEING_CHECK = "wellbeing_check", _("Wellbeing check‑in")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="interventions"
+    )
+    assessment = models.ForeignKey(
+        "TriageAssessment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="interventions",
+    )
+    intervention_type = models.CharField(max_length=30, choices=InterventionType.choices)
+    description = models.TextField()
+    is_completed = models.BooleanField(default=False, db_index=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("intervention")
+        verbose_name_plural = _("interventions")
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Intervention {self.id} for {self.user_id}: {self.intervention_type}"
+
+    def mark_completed(self):
+        self.is_completed = True
+        self.completed_at = timezone.now()
+        self.save(update_fields=["is_completed", "completed_at", "updated_at"])-e 
+
+===== ./models/flags.py =====
+
+"""
+triage/models/flags.py
+
+Conversation safety flags raised by peers or automatically.
+"""
+from __future__ import annotations
+
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class ConversationFlag(models.Model):
+    """
+    A flag on a specific conversation (room) indicating concern.
+    """
+
+    class FlagReason(models.TextChoices):
+        CRISIS_LANGUAGE = "crisis_language", _("Crisis language detected")
+        SELF_HARM = "self_harm", _("Self‑harm mentioned")
+        SUICIDE = "suicide", _("Suicide mentioned")
+        ABUSIVE = "abusive", _("Abusive or harmful behaviour")
+        OTHER = "other", _("Other concern")
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    room_id = models.UUIDField(db_index=True)
+    raised_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="flags_raised",
+    )
+    reason = models.CharField(max_length=30, choices=FlagReason.choices)
+    description = models.TextField(blank=True)
+    is_resolved = models.BooleanField(default=False, db_index=True)
+    resolved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="flags_resolved",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("conversation flag")
+        verbose_name_plural = _("conversation flags")
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Flag {self.id} room={self.room_id} reason={self.reason}"-e 
+
+===== ./models/assessment.py =====
+
+"""
+triage/models/assessment.py
+
+Risk assessment and severity scoring.
+
+A TriageAssessment is created whenever the system needs to evaluate a user's
+emotional state. It can be triggered automatically (journal, session flags,
+time‑based check‑ins) or manually by moderators.
+
+The core output is a risk level and a severity score, but also includes
+contextual information used for routing and recommendations.
+"""
+from __future__ import annotations
+
+import uuid
+from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+
+class RiskLevel(models.TextChoices):
+    NONE = "none", _("No risk")
+    LOW = "low", _("Low risk")
+    MODERATE = "moderate", _("Moderate risk")
+    HIGH = "high", _("High risk")
+    CRITICAL = "critical", _("Critical – immediate intervention required")
+
+
+class SeverityScale(models.TextChoices):
+    MILD = "mild", _("Mild distress")
+    MODERATE = "moderate", _("Moderate distress")
+    SEVERE = "severe", _("Severe distress")
+    EXTREME = "extreme", _("Extreme distress – potential crisis")
+
+
+class TriggerSource(models.TextChoices):
+    JOURNAL = "journal", _("Journal entry flagged")
+    SESSION_FLAG = "session_flag", _("Flagged during a session")
+    SELF_CHECK = "self_check", _("User self‑check‑in")
+    MODERATOR = "moderator", _("Moderator initiated")
+    PEER_REPORT = "peer_report", _("Peer reported concern")
+    SYSTEM = "system", _("Automated system sweep (daily wellbeing check)")
+
+
+class TriageAssessment(models.Model):
+    """
+    Single risk assessment instance.
+
+    One user may have many assessments over time. The output of this assessment
+    is used by the RoutingEngine to decide whether the user needs a peer,
+    a professional, or immediate crisis intervention.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+
+    # Who & context
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="triage_assessments",
+        db_index=True,
+    )
+    trigger_source = models.CharField(
+        max_length=20, choices=TriggerSource.choices, db_index=True
+    )
+    trigger_event_id = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text=_("UUID of the triggering event (journal entry, session, etc.)"),
+    )
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="triages_triggered",
+    )
+
+    # Input data (anonymised snippets, never full raw messages)
+    text_snippet = models.TextField(
+        blank=True,
+        help_text=_("Anonymised text snippet used for analysis. Max 1000 chars."),
+    )
+    mood_score = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+        help_text=_("1–10 mood score if provided (from journal mood log)."),
+    )
+    energy_level = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+    )
+
+    # Algorithmic results
+    algorithmic_risk = models.CharField(
+        max_length=15, choices=RiskLevel.choices, default=RiskLevel.NONE, db_index=True
+    )
+    algorithmic_severity = models.CharField(
+        max_length=15, choices=SeverityScale.choices, null=True, blank=True
+    )
+    confidence_score = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.0), MaxValueValidator(1.0)],
+        help_text=_("Overall confidence of the algorithmic assessment (0‑1)."),
+    )
+    risk_factors = models.JSONField(
+        default=list,
+        help_text=_("List of identified risk factors, e.g. suicidal_ideation, self_harm."),
+    )
+
+    # Human override
+    override_risk = models.CharField(
+        max_length=15, choices=RiskLevel.choices, null=True, blank=True
+    )
+    override_severity = models.CharField(
+        max_length=15, choices=SeverityScale.choices, null=True, blank=True
+    )
+    override_reason = models.TextField(blank=True)
+    overridden_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="triage_overrides",
+    )
+    overridden_at = models.DateTimeField(null=True, blank=True)
+
+    # Resolution
+    resolution_status = models.CharField(
+        max_length=20,
+        choices=[
+            ("open", "Open"),
+            ("escalated", "Escalated"),
+            ("routed", "Routed to support"),
+            ("resolved", "Resolved"),
+        ],
+        default="open",
+        db_index=True,
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    soft_deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("triage assessment")
+        verbose_name_plural = _("triage assessments")
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "created_at"]),
+            models.Index(fields=["resolution_status", "created_at"]),
+            models.Index(fields=["algorithmic_risk"]),
+            models.Index(fields=["trigger_source", "created_at"]),
+        ]
+
+    def __str__(self):
+        risk = self.override_risk or self.algorithmic_risk
+        return f"Assessment {self.id} – {risk} [{self.resolution_status}]"
+
+    @property
+    def effective_risk(self) -> str:
+        return self.override_risk or self.algorithmic_risk
+
+    @property
+    def effective_severity(self) -> str:
+        return self.override_severity or self.algorithmic_severity
+
+    @property
+    def is_critical(self) -> bool:
+        return self.effective_risk == RiskLevel.CRITICAL
+
+    def clean(self):
+        if self.text_snippet and len(self.text_snippet) > 1000:
+            from django.core.exceptions import ValidationError
+            raise ValidationError("Text snippet must be ≤ 1000 characters.")
+        if self.override_risk and not self.overridden_by:
+            from django.core.exceptions import ValidationError
+            raise ValidationError("Override requires a moderator.")
+
+    def resolve(self, status: str) -> None:
+        allowed = {"routed", "resolved"}
+        if status not in allowed:
+            raise ValueError(f"Invalid resolution status: {status}")
+        self.resolution_status = status
+        self.resolved_at = timezone.now()
+        self.save(update_fields=["resolution_status", "resolved_at", "updated_at"])
+
+    def escalate(self) -> None:
+        self.resolution_status = "escalated"
+        self.save(update_fields=["resolution_status", "updated_at"])
+
+    def soft_delete(self) -> None:
+        self.soft_deleted_at = timezone.now()
+        self.save(update_fields=["soft_deleted_at", "updated_at"])-e 
+
+===== ./models/wellbeing.py =====
+
+"""
+triage/models/wellbeing.py
+
+Ongoing wellbeing state tracking.
+
+A WellbeingProfile is a denormalised snapshot of the user's current emotional
+state, updated periodically and after each assessment or journal entry.
+"""
+from __future__ import annotations
+from django.core.validators import MinValueValidator, MaxValueValidator
+from .assessment import RiskLevel
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class WellbeingProfile(models.Model):
+    """
+    Denormalised wellbeing state for a user.
+    One per user, updated automatically by signals/tasks.
+    """
+
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="wellbeing_profile",
+        primary_key=True,
+    )
+
+    current_mood_score = models.FloatField(
+        null=True, blank=True, validators=[MinValueValidator(1.0), MaxValueValidator(10.0)]
+    )
+    mood_trend = models.CharField(
+        max_length=20,
+        choices=[
+            ("improving", "Improving"),
+            ("stable", "Stable"),
+            ("declining", "Declining"),
+        ],
+        null=True,
+        blank=True,
+    )
+    average_sleep_hours = models.FloatField(null=True, blank=True)
+    energy_level = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(10)])
+    stress_level = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(10)])
+
+    risk_level = models.CharField(
+        max_length=15,
+        choices=RiskLevel.choices,
+        default=RiskLevel.NONE,
+        db_index=True,
+    )
+
+    last_assessment_at = models.DateTimeField(null=True, blank=True)
+    last_journal_entry_at = models.DateTimeField(null=True, blank=True)
+    last_session_at = models.DateTimeField(null=True, blank=True)
+
+    crisis_count_7d = models.PositiveIntegerField(default=0)
+    crisis_count_30d = models.PositiveIntegerField(default=0)
+
+    needs_reassessment = models.BooleanField(default=False, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("wellbeing profile")
+        verbose_name_plural = _("wellbeing profiles")
+
+    def __str__(self):
+        return f"Wellbeing of {self.user_id}: mood={self.current_mood_score}, risk={self.risk_level}"-e 
+
+===== ./models/intake.py =====
+
+"""
+triage/models/intake.py
+
+Intake assessments conducted when a user first joins or during re‑evaluation.
+Collects self‑reported emotional state, risk factors, and support needs.
+"""
+from __future__ import annotations
+
+import uuid
+from django.contrib.auth import get_user_model
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+class IntakeAssessment(models.Model):
+    """
+    A structured intake form filled by the user (or moderator during onboarding).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="intake_assessments"
+    )
+    conducted_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="intake_conducted",
+    )
+
+    # Self‑reported feelings
+    feeling_anxious = models.BooleanField(default=False)
+    feeling_depressed = models.BooleanField(default=False)
+    feeling_stressed = models.BooleanField(default=False)
+    feeling_lonely = models.BooleanField(default=False)
+    feeling_hopeless = models.BooleanField(default=False)
+    feeling_angry = models.BooleanField(default=False)
+
+    # Risk indicators
+    thoughts_self_harm = models.BooleanField(default=False)
+    thoughts_suicide = models.BooleanField(default=False)
+    has_plan = models.BooleanField(default=False)
+    has_means = models.BooleanField(default=False)
+
+    # Support needs
+    wants_peer_support = models.BooleanField(default=False)
+    wants_professional_support = models.BooleanField(default=False)
+    wants_crisis_resources = models.BooleanField(default=False)
+
+    # Current coping
+    has_support_network = models.BooleanField(default=False)
+    has_safety_plan = models.BooleanField(default=False)
+
+    notes = models.TextField(blank=True)
+
+    completed_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("intake assessment")
+        verbose_name_plural = _("intake assessments")
+        ordering = ["-completed_at"]
+
+    def __str__(self):
+        return f"Intake for {self.user_id} at {self.completed_at}"-e 
+
+===== ./models/routing.py =====
+
+"""
+triage/models/routing.py
+
+Routing decisions and escalation rules.
+
+A RoutingDecision is the outcome of a triage assessment: where should the user
+be directed? (peer, professional, crisis line, etc.)
+
+EscalationRule defines conditions under which an automatic escalation should occur.
+"""
+from __future__ import annotations
+from .assessment import RiskLevel, SeverityScale
+import uuid
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+
+
+class SupportRoute(models.TextChoices):
+    PEER = "peer", _("Peer support")
+    PROFESSIONAL = "professional", _("Professional therapist/counsellor")
+    CRISIS_LINE = "crisis_line", _("Immediate crisis line")
+    SELF_HELP = "self_help", _("Self‑help resources")
+    MODERATOR = "moderator", _("Escalate to human moderator")
+
+
+class RoutingDecision(models.Model):
+    """
+    The decision made by the triage engine about where to route the user.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    assessment = models.OneToOneField(
+        "TriageAssessment",
+        on_delete=models.CASCADE,
+        related_name="routing_decision",
+    )
+    route = models.CharField(
+        max_length=20, choices=SupportRoute.choices, db_index=True
+    )
+    reason = models.TextField(help_text=_("Explanation of why this route was chosen."))
+    confidence = models.FloatField(default=0.0)
+    is_automatic = models.BooleanField(
+        default=True,
+        help_text=_("Whether this decision was made automatically or after moderator review."),
+    )
+
+    # If routed to a peer, we might store the recommended peer profile
+    recommended_peer = models.ForeignKey(
+        "users.PeerProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="routing_recommendations",
+    )
+    # If routed to professional, store a reference to the referral
+    referral_info = models.JSONField(
+        null=True, blank=True,
+        help_text=_("Details about the professional referral (e.g., provider name, contact)."),
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("routing decision")
+        verbose_name_plural = _("routing decisions")
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["assessment", "route"]),
+        ]
+
+    def __str__(self):
+        return f"Route for assessment {self.assessment_id}: {self.route}"
+
+
+class EscalationRule(models.Model):
+    """
+    A configurable rule that triggers an automatic escalation when certain
+    risk factors or scores are met.
+    """
+
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True)
+    risk_level = models.CharField(
+        max_length=15,
+        choices=RiskLevel.choices,
+        help_text=_("Minimum risk level to trigger this rule."),
+    )
+    severity = models.CharField(
+        max_length=15,
+        choices=SeverityScale.choices,
+        null=True,
+        blank=True,
+        help_text=_("Minimum severity to trigger, if any."),
+    )
+    require_peer_report = models.BooleanField(default=False)
+    require_self_harm_signal = models.BooleanField(default=False)
+    require_suicide_signal = models.BooleanField(default=False)
+
+    # Action to take
+    route_to = models.CharField(
+        max_length=20, choices=SupportRoute.choices, default=SupportRoute.MODERATOR
+    )
+    create_crisis_event = models.BooleanField(default=True)
+    notify_moderators = models.BooleanField(default=True)
+    notify_emergency_contacts = models.BooleanField(default=False)
+
+    is_active = models.BooleanField(default=True, db_index=True)
+    priority = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("escalation rule")
+        verbose_name_plural = _("escalation rules")
+        ordering = ["priority"]
+
+    def __str__(self):
+        return self.name

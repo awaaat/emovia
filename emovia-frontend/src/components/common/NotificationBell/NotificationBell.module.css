@@ -1,0 +1,212 @@
+/* src/components/common/NotificationBell/NotificationBell.module.css */
+
+.bellContainer {
+  position: relative;
+  display: inline-block;
+}
+
+.bellButton {
+  position: relative;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 4px;
+  color: #4a4a6a;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bellButton:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: #c44569;
+}
+
+.badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: #c44569;
+  color: white;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 5px;
+  border-radius: 10px;
+  min-width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dropdown {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  width: 360px;
+  max-width: 90vw;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.15);
+  z-index: 1000;
+  overflow: hidden;
+  border: 1px solid #f0e6d8;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0e6d8;
+  background: #fefcf8;
+}
+
+.header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1a1a2e;
+  margin: 0;
+}
+
+.markAllReadBtn {
+  background: transparent;
+  border: none;
+  font-size: 11px;
+  color: #c44569;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.markAllReadBtn:hover {
+  background: rgba(196, 69, 105, 0.1);
+}
+
+.notificationsList {
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  color: #6c6c8a;
+  font-size: 12px;
+  gap: 8px;
+}
+
+.spinner {
+  width: 24px;
+  height: 24px;
+  border: 2px solid #f0e6d8;
+  border-top-color: #c44569;
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  color: #b0b0c0;
+  gap: 12px;
+}
+
+.empty svg {
+  opacity: 0.5;
+}
+
+.empty p {
+  font-size: 12px;
+  margin: 0;
+}
+
+.notificationItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0e6d8;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  position: relative;
+}
+
+.notificationItem:hover {
+  background: #fefcf8;
+}
+
+.notificationItem.unread {
+  background: #fff5f8;
+}
+
+.priorityDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.highPriority {
+  background: #c44569;
+}
+
+.mediumPriority {
+  background: #ffb347;
+}
+
+.lowPriority {
+  background: #4caf50;
+}
+
+.content {
+  flex: 1;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a2e;
+  margin-bottom: 4px;
+}
+
+.body {
+  font-size: 12px;
+  color: #4a4a6a;
+  line-height: 1.4;
+  margin-bottom: 4px;
+}
+
+.time {
+  font-size: 10px;
+  color: #b0b0c0;
+}
+
+.archiveBtn {
+  background: transparent;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+  color: #b0b0c0;
+  padding: 0 4px;
+  transition: color 0.2s ease;
+  flex-shrink: 0;
+}
+
+.archiveBtn:hover {
+  color: #c44569;
+}

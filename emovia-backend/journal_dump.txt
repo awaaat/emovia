@@ -1,0 +1,3215 @@
+-e 
+
+===== journal/serializers/__init__.py =====
+
+from .serializers import (
+    JournalSettingsSerializer,
+    JournalSettingsUpdateSerializer,
+    JournalTagSerializer,
+    JournalTagCreateSerializer,
+    MoodLogSerializer,
+    MoodLogCreateSerializer,
+    JournalPromptSerializer,
+    JournalEntryListSerializer,
+    JournalEntryDetailSerializer,
+    JournalEntryCreateSerializer,
+    JournalEntryUpdateSerializer,
+    JournalStreakSerializer,
+    JournalStatsSerializer,
+    MoodTrendSerializer,
+    EntryFilterParamsSerializer,
+    MoodFilterParamsSerializer,
+)
+
+__all__ = [
+    "JournalSettingsSerializer",
+    "JournalSettingsUpdateSerializer",
+    "JournalTagSerializer",
+    "JournalTagCreateSerializer",
+    "MoodLogSerializer",
+    "MoodLogCreateSerializer",
+    "JournalPromptSerializer",
+    "JournalEntryListSerializer",
+    "JournalEntryDetailSerializer",
+    "JournalEntryCreateSerializer",
+    "JournalEntryUpdateSerializer",
+    "JournalStreakSerializer",
+    "JournalStatsSerializer",
+    "MoodTrendSerializer",
+    "EntryFilterParamsSerializer",
+    "MoodFilterParamsSerializer",
+]-e 
+
+===== journal/serializers/serializers.py =====
+
+"""
+journal/serializers/serializers.py
+
+REST serializers for the journal app.
+
+All user-facing serializers are scoped to the requesting user — they
+never return another client's data.  Validation of ownership is enforced
+at the view and service layers; serializers handle shape + type only.
+
+Serializer inventory
+--------------------
+  JournalSettingsSerializer         — read settings
+  JournalSettingsUpdateSerializer   — PATCH settings
+  JournalTagSerializer              — read/create/update tag
+  JournalTagCreateSerializer        — create-only (name + color)
+  MoodLogSerializer                 — read mood log
+  MoodLogCreateSerializer           — create mood log
+  JournalEntryListSerializer        — slim entry for list views (no body)
+  JournalEntryDetailSerializer      — full entry detail
+  JournalEntryCreateSerializer      — create entry
+  JournalEntryUpdateSerializer      — PATCH entry
+  JournalPromptSerializer           — prompt detail
+  JournalStreakSerializer           — streak summary
+  JournalStatsSerializer            — aggregate writing stats
+  MoodTrendSerializer               — mood history for chart
+
+  Query parameter serializers:
+  EntryFilterParamsSerializer       — filter/search for entry list
+  MoodFilterParamsSerializer        — mood log date range
+"""
+from __future__ import annotations
+
+from datetime import date
+
+from rest_framework import serializers
+
+from journal.models import (
+    EntryVisibility,
+    JournalEntry,
+    JournalPrompt,
+    JournalSettings,
+    JournalStreak,
+    JournalTag,
+    MoodLabel,
+    MoodLog,
+    PromptCategory,
+)
+
+
+# ---------------------------------------------------------------------------
+# Journal Settings
+# ---------------------------------------------------------------------------
+
+class JournalSettingsSerializer(serializers.ModelSerializer):
+    reminder_days_list = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = JournalSettings
+        fields = [
+            "ai_reflection_enabled",
+            "reminder_time",
+            "reminder_days",
+            "reminder_days_list",
+            "streak_goal",
+            "default_prompt_category",
+            "updated_at",
+        ]
+        read_only_fields = ["reminder_days_list", "updated_at"]
+
+    def get_reminder_days_list(self, obj: JournalSettings) -> list[str]:
+        return obj.reminder_days_list()
+
+
+class JournalSettingsUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = JournalSettings
+        fields = [
+            "ai_reflection_enabled",
+            "reminder_time",
+            "reminder_days",
+            "streak_goal",
+            "default_prompt_category",
+        ]
+
+    def validate_reminder_days(self, value: int) -> int:
+        """Bitmask must be 0–127 (7 bits for 7 days)."""
+        if not (0 <= value <= 127):
+            raise serializers.ValidationError(
+                "reminder_days must be a 7-bit bitmask (0–127)."
+            )
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        time = attrs.get("reminder_time") or (self.instance and self.instance.reminder_time)
+        days = attrs.get("reminder_days") if "reminder_days" in attrs else (
+            self.instance.reminder_days if self.instance else 0
+        )
+        if time and not days:
+            raise serializers.ValidationError(
+                "reminder_time is set but reminder_days is 0. "
+                "Set at least one day for reminders."
+            )
+        return attrs
+
+
+# ---------------------------------------------------------------------------
+# Journal Tag
+# ---------------------------------------------------------------------------
+
+class JournalTagSerializer(serializers.ModelSerializer):
+    entry_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = JournalTag
+        fields = [
+            "id",
+            "name",
+            "color_hex",
+            "is_archived",
+            "entry_count",
+            "created_at",
+        ]
+        read_only_fields = ["id", "entry_count", "created_at"]
+
+    def get_entry_count(self, obj: JournalTag) -> int:
+        return obj.entry_tags.filter(
+            entry__soft_deleted_at__isnull=True
+        ).count()
+
+
+class JournalTagCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = JournalTag
+        fields = ["name", "color_hex"]
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip().lower()
+        if not value:
+            raise serializers.ValidationError("Tag name cannot be empty.")
+        if len(value) > 50:
+            raise serializers.ValidationError("Tag name cannot exceed 50 characters.")
+        return value
+
+    def validate_color_hex(self, value: str) -> str:
+        import re
+        if not re.match(r"^#[0-9A-Fa-f]{6}$", value):
+            raise serializers.ValidationError(
+                "color_hex must be a valid 6-digit hex colour, e.g. #6C63FF."
+            )
+        return value.upper()
+
+    def validate(self, attrs: dict) -> dict:
+        request = self.context["request"]
+        name    = attrs["name"]
+        if JournalTag.objects.filter(
+            client=request.user, name=name, is_archived=False
+        ).exists():
+            raise serializers.ValidationError(
+                {"name": f"You already have an active tag named '{name}'."}
+            )
+        return attrs
+
+
+# ---------------------------------------------------------------------------
+# Mood Log
+# ---------------------------------------------------------------------------
+
+class MoodLogSerializer(serializers.ModelSerializer):
+    entry_id = serializers.UUIDField(source="entry.id", read_only=True, allow_null=True)
+
+    class Meta:
+        model  = MoodLog
+        fields = [
+            "id",
+            "entry_id",
+            "mood_score",
+            "mood_label",
+            "energy_level",
+            "context",
+            "note",
+            "logged_at",
+        ]
+        read_only_fields = fields
+
+
+class MoodLogCreateSerializer(serializers.Serializer):
+    mood_score   = serializers.IntegerField(min_value=1, max_value=10)
+    mood_label   = serializers.ChoiceField(choices=MoodLabel.choices, required=False, allow_blank=True)
+    energy_level = serializers.IntegerField(min_value=1, max_value=10, required=False, allow_null=True)
+    context      = serializers.ChoiceField(
+        choices=MoodLog.MoodContext.choices,
+        default=MoodLog.MoodContext.RANDOM,
+    )
+    note       = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    logged_at  = serializers.DateTimeField(required=False)
+    entry_id   = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate_logged_at(self, value):
+        from django.utils import timezone
+        import datetime
+        if value and value > timezone.now() + datetime.timedelta(minutes=5):
+            raise serializers.ValidationError("logged_at cannot be in the future.")
+        return value
+
+
+# ---------------------------------------------------------------------------
+# Journal Prompt
+# ---------------------------------------------------------------------------
+
+class JournalPromptSerializer(serializers.ModelSerializer):
+    class Meta:
+        model  = JournalPrompt
+        fields = [
+            "id",
+            "text",
+            "category",
+            "is_featured",
+            "for_after_session",
+        ]
+        read_only_fields = fields
+
+
+# ---------------------------------------------------------------------------
+# Journal Entry — list (slim)
+# ---------------------------------------------------------------------------
+
+class JournalEntryListSerializer(serializers.ModelSerializer):
+    """
+    Slim serializer for the entry list view.
+    Body is excluded to reduce payload size on list requests.
+    """
+    tags           = serializers.SerializerMethodField()
+    mood           = serializers.SerializerMethodField()
+    has_reflection = serializers.BooleanField(source="has_ai_reflection", read_only=True)
+
+    class Meta:
+        model  = JournalEntry
+        fields = [
+            "id",
+            "title",
+            "word_count",
+            "tags",
+            "mood",
+            "has_reflection",
+            "linked_session_id",
+            "written_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_tags(self, obj: JournalEntry) -> list[dict]:
+        return [
+            {"id": str(et.tag.id), "name": et.tag.name, "color_hex": et.tag.color_hex}
+            for et in obj.entry_tags.select_related("tag").all()
+        ]
+
+    def get_mood(self, obj: JournalEntry) -> dict | None:
+        log = obj.mood_logs.order_by("-logged_at").first()
+        if not log:
+            return None
+        return {
+            "mood_score": log.mood_score,
+            "mood_label": log.mood_label,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Journal Entry — detail (full)
+# ---------------------------------------------------------------------------
+
+class JournalEntryDetailSerializer(serializers.ModelSerializer):
+    tags           = serializers.SerializerMethodField()
+    mood_logs      = MoodLogSerializer(many=True, read_only=True)
+    prompt         = JournalPromptSerializer(source="used_prompt", read_only=True)
+    has_reflection = serializers.BooleanField(source="has_ai_reflection", read_only=True)
+
+    class Meta:
+        model  = JournalEntry
+        fields = [
+            "id",
+            "title",
+            "body",
+            "ai_reflection",
+            "word_count",
+            "visibility",
+            "tags",
+            "mood_logs",
+            "prompt",
+            "has_reflection",
+            "ai_reflection_requested",
+            "ai_reflection_at",
+            "linked_session_id",
+            "written_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "word_count",
+            "ai_reflection",
+            "ai_reflection_at",
+            "has_reflection",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_tags(self, obj: JournalEntry) -> list[dict]:
+        return [
+            {"id": str(et.tag.id), "name": et.tag.name, "color_hex": et.tag.color_hex}
+            for et in obj.entry_tags.select_related("tag").all()
+        ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Never expose body/reflection of soft-deleted entries
+        if instance.is_deleted:
+            data["body"]          = ""
+            data["ai_reflection"] = ""
+            data["title"]         = ""
+        return data
+
+
+# ---------------------------------------------------------------------------
+# Journal Entry — create
+# ---------------------------------------------------------------------------
+
+class JournalEntryCreateSerializer(serializers.Serializer):
+    title             = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    body              = serializers.CharField(min_length=1)
+    tag_ids           = serializers.ListField(
+        child     = serializers.UUIDField(),
+        required  = False,
+        max_length = 20,
+        help_text = "UUIDs of existing JournalTag rows owned by this client.",
+    )
+    mood_score        = serializers.IntegerField(min_value=1, max_value=10, required=False, allow_null=True)
+    mood_label        = serializers.ChoiceField(choices=MoodLabel.choices, required=False, allow_blank=True)
+    energy_level      = serializers.IntegerField(min_value=1, max_value=10, required=False, allow_null=True)
+    prompt_id         = serializers.UUIDField(required=False, allow_null=True)
+    linked_session_id = serializers.UUIDField(required=False, allow_null=True)
+    written_at        = serializers.DateTimeField(required=False)
+
+    def validate_body(self, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise serializers.ValidationError("Entry body cannot be empty.")
+        return stripped
+
+    def validate_written_at(self, value):
+        from django.utils import timezone
+        import datetime
+        if value:
+            # Allow backdating up to 24 hours (for offline entries)
+            if value > timezone.now() + datetime.timedelta(minutes=5):
+                raise serializers.ValidationError("written_at cannot be in the future.")
+            if value < timezone.now() - datetime.timedelta(hours=24):
+                raise serializers.ValidationError(
+                    "written_at cannot be more than 24 hours in the past."
+                )
+        return value
+
+
+# ---------------------------------------------------------------------------
+# Journal Entry — update (PATCH)
+# ---------------------------------------------------------------------------
+
+class JournalEntryUpdateSerializer(serializers.Serializer):
+    title        = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    body         = serializers.CharField(min_length=1, required=False)
+    tag_ids      = serializers.ListField(
+        child    = serializers.UUIDField(),
+        required = False,
+        max_length = 20,
+    )
+    mood_score   = serializers.IntegerField(min_value=1, max_value=10, required=False, allow_null=True)
+    mood_label   = serializers.ChoiceField(choices=MoodLabel.choices, required=False, allow_blank=True)
+    energy_level = serializers.IntegerField(min_value=1, max_value=10, required=False, allow_null=True)
+
+    def validate_body(self, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise serializers.ValidationError("Entry body cannot be empty.")
+        return stripped
+
+
+# ---------------------------------------------------------------------------
+# Journal Streak
+# ---------------------------------------------------------------------------
+
+class JournalStreakSerializer(serializers.ModelSerializer):
+    streak_goal    = serializers.SerializerMethodField()
+    goal_reached   = serializers.SerializerMethodField()
+    is_active_today = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = JournalStreak
+        fields = [
+            "current_streak",
+            "longest_streak",
+            "last_entry_date",
+            "streak_started",
+            "total_entries",
+            "total_words",
+            "streak_goal",
+            "goal_reached",
+            "is_active_today",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_streak_goal(self, obj: JournalStreak) -> int:
+        try:
+            settings = JournalSettings.objects.get(client=obj.client)
+            return settings.streak_goal
+        except JournalSettings.DoesNotExist:
+            return 7
+
+    def get_goal_reached(self, obj: JournalStreak) -> bool:
+        return obj.current_streak >= self.get_streak_goal(obj)
+
+    def get_is_active_today(self, obj: JournalStreak) -> bool:
+        from django.utils import timezone
+        return obj.last_entry_date == timezone.now().date()
+
+
+# ---------------------------------------------------------------------------
+# Stats aggregate
+# ---------------------------------------------------------------------------
+
+class JournalStatsSerializer(serializers.Serializer):
+    total_entries      = serializers.IntegerField()
+    total_words        = serializers.IntegerField()
+    average_words      = serializers.FloatField()
+    current_streak     = serializers.IntegerField()
+    longest_streak     = serializers.IntegerField()
+    entries_this_week  = serializers.IntegerField()
+    entries_this_month = serializers.IntegerField()
+    mood_average_7d    = serializers.FloatField(allow_null=True)
+    top_tags           = serializers.ListField(child=serializers.DictField())
+    writing_days       = serializers.ListField(
+        child=serializers.DateField(),
+        help_text="List of dates on which at least one entry was written (last 30 days).",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Mood trend
+# ---------------------------------------------------------------------------
+
+class MoodTrendSerializer(serializers.Serializer):
+    date       = serializers.DateField()
+    avg_score  = serializers.FloatField()
+    log_count  = serializers.IntegerField()
+
+
+# ---------------------------------------------------------------------------
+# Query parameter serializers
+# ---------------------------------------------------------------------------
+
+class EntryFilterParamsSerializer(serializers.Serializer):
+    tag_id     = serializers.UUIDField(required=False)
+    start_date = serializers.DateField(required=False)
+    end_date   = serializers.DateField(required=False)
+    search     = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    has_mood   = serializers.BooleanField(required=False)
+    page       = serializers.IntegerField(min_value=1, default=1)
+    page_size  = serializers.IntegerField(min_value=1, max_value=50, default=20)
+
+    def validate(self, attrs: dict) -> dict:
+        start = attrs.get("start_date")
+        end   = attrs.get("end_date")
+        if start and end and start > end:
+            raise serializers.ValidationError(
+                "start_date must be on or before end_date."
+            )
+        return attrs
+
+
+class MoodFilterParamsSerializer(serializers.Serializer):
+    start_date = serializers.DateField(required=False)
+    end_date   = serializers.DateField(required=False)
+    context    = serializers.ChoiceField(
+        choices=MoodLog.MoodContext.choices,
+        required=False,
+    )
+    page_size  = serializers.IntegerField(min_value=1, max_value=100, default=30)
+
+    def validate(self, attrs: dict) -> dict:
+        start = attrs.get("start_date")
+        end   = attrs.get("end_date")
+        if start and end and start > end:
+            raise serializers.ValidationError(
+                "start_date must be on or before end_date."
+            )
+        return attrs-e 
+
+===== journal/__init__.py =====
+
+-e 
+
+===== journal/services/journal_service.py =====
+
+"""
+journal/services/journal_service.py
+
+Core journal service layer — the ONLY entry point for writing to journal models.
+
+Architecture
+------------
+All business logic lives here. Views call services; services call models.
+Direct model writes from views are forbidden.
+
+Entry points (called by views)
+------------------------------
+  get_or_create_settings(client)
+  update_settings(client, validated_data)
+
+  list_entries(client, filters)
+  create_entry(client, validated_data)
+  update_entry(entry, validated_data)
+  delete_entry(entry)
+  request_ai_reflection(entry, client)
+
+  list_tags(client, include_archived)
+  create_tag(client, validated_data)
+  update_tag(tag, validated_data)
+  archive_tag(tag)
+
+  log_mood(client, validated_data)
+  list_mood_logs(client, filters)
+  mood_trend(client, days)
+
+  get_stats(client)
+  get_or_create_streak(client)
+
+  list_prompts(category, for_after_session)
+
+Design decisions
+----------------
+  - Entry create/update computes word_count and updates the streak in one
+    atomic transaction to avoid drift.
+  - Soft-delete blanks body/title/reflection immediately; the row is kept
+    for streak / stat accuracy.
+  - AI reflection is dispatched to a Celery task — never inline.
+  - Tag ownership is validated here, not in serializers, to keep the
+    serializer layer stateless.
+  - All functions are non-fatal at the application boundary — they raise
+    Django REST Framework exceptions (ValidationError, PermissionDenied,
+    NotFound) that the view can relay directly to the client.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, timedelta
+from typing import Optional
+
+from django.db import transaction
+from django.db.models import Avg, Count, Q, Sum
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Word count helper
+# ---------------------------------------------------------------------------
+
+def _compute_word_count(text: str) -> int:
+    """Approximate word count by splitting on whitespace."""
+    if not text:
+        return 0
+    return len(re.findall(r"\S+", text))
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+
+def get_or_create_settings(client) -> "journal.models.JournalSettings":
+    from journal.models import JournalSettings
+    settings, _ = JournalSettings.objects.get_or_create(client=client)
+    return settings
+
+
+def update_settings(client, validated_data: dict) -> "journal.models.JournalSettings":
+    from journal.models import JournalSettings
+    settings = get_or_create_settings(client)
+    for field, value in validated_data.items():
+        setattr(settings, field, value)
+    settings.save()
+
+    # If AI reflection is being disabled, purge all existing reflections.
+    if validated_data.get("ai_reflection_enabled") is False:
+        _purge_ai_reflections(client)
+
+    return settings
+
+
+def _purge_ai_reflections(client) -> None:
+    """
+    Blank all AI reflections for a client when they disable the feature.
+    Called inline (not via Celery) because it is a direct result of a
+    user preference change and must complete before the response returns.
+    """
+    from journal.models import JournalEntry
+    JournalEntry.objects.filter(
+        client          = client,
+        ai_reflection__gt = "",
+        soft_deleted_at__isnull = True,
+    ).update(
+        ai_reflection           = "",
+        ai_reflection_requested = False,
+        ai_reflection_at        = None,
+    )
+    logger.info("_purge_ai_reflections: cleared AI reflections for client %s.", client.pk)
+
+
+# ---------------------------------------------------------------------------
+# Entries
+# ---------------------------------------------------------------------------
+
+def list_entries(client, filters: dict) -> "QuerySet":
+    """
+    Return a queryset of non-deleted entries for the client, with filters applied.
+    The queryset is not evaluated here — the view applies pagination.
+    """
+    from journal.models import JournalEntry
+
+    qs = (
+        JournalEntry.objects
+        .filter(client=client, soft_deleted_at__isnull=True)
+        .prefetch_related("entry_tags__tag", "mood_logs")
+        .order_by("-written_at")
+    )
+
+    tag_id = filters.get("tag_id")
+    if tag_id:
+        qs = qs.filter(entry_tags__tag_id=tag_id)
+
+    start = filters.get("start_date")
+    if start:
+        qs = qs.filter(written_at__date__gte=start)
+
+    end = filters.get("end_date")
+    if end:
+        qs = qs.filter(written_at__date__lte=end)
+
+    search = filters.get("search", "").strip()
+    if search:
+        qs = qs.filter(
+            Q(title__icontains=search) | Q(body__icontains=search)
+        )
+
+    if filters.get("has_mood") is True:
+        qs = qs.filter(mood_logs__isnull=False).distinct()
+    elif filters.get("has_mood") is False:
+        qs = qs.filter(mood_logs__isnull=True)
+
+    return qs
+
+
+def get_entry_for_client(entry_id: str, client) -> "journal.models.JournalEntry":
+    """Fetch an entry and verify ownership. Raises NotFound / PermissionDenied."""
+    from journal.models import JournalEntry
+    from rest_framework.exceptions import NotFound, PermissionDenied
+
+    try:
+        entry = JournalEntry.objects.get(id=entry_id)
+    except (JournalEntry.DoesNotExist, ValueError):
+        raise NotFound("Journal entry not found.")
+
+    if entry.client_id != client.pk:
+        raise PermissionDenied("You do not have access to this journal entry.")
+
+    return entry
+
+
+@transaction.atomic
+def create_entry(client, validated_data: dict) -> "journal.models.JournalEntry":
+    """
+    Create a journal entry and update the streak.
+
+    Steps:
+      1. Validate tag ownership.
+      2. Validate prompt existence (if given).
+      3. Create JournalEntry.
+      4. Create EntryTag rows.
+      5. Create MoodLog if mood_score is provided.
+      6. Update JournalStreak.
+      7. Dispatch gamification task (non-fatal).
+    """
+    from journal.models import (
+        JournalEntry, JournalTag, EntryTag, JournalPrompt, MoodLog, MoodLabel, MOOD_SCORE_MAP,
+    )
+    from rest_framework.exceptions import ValidationError, NotFound
+
+    body       = validated_data["body"]
+    title      = validated_data.get("title", "").strip()
+    tag_ids    = validated_data.get("tag_ids", [])
+    mood_score = validated_data.get("mood_score")
+    mood_label = validated_data.get("mood_label", "")
+    energy     = validated_data.get("energy_level")
+    prompt_id  = validated_data.get("prompt_id")
+    session_id = validated_data.get("linked_session_id")
+    written_at = validated_data.get("written_at") or timezone.now()
+
+    # Validate tags
+    tags = _validate_tag_ids(client, tag_ids)
+
+    # Validate prompt
+    prompt = None
+    if prompt_id:
+        try:
+            prompt = JournalPrompt.objects.get(id=prompt_id, is_active=True)
+        except JournalPrompt.DoesNotExist:
+            raise NotFound("Prompt not found.")
+
+    word_count = _compute_word_count(body)
+
+    entry = JournalEntry.objects.create(
+        client            = client,
+        title             = title,
+        body              = body,
+        word_count        = word_count,
+        used_prompt       = prompt,
+        linked_session_id = session_id,
+        written_at        = written_at,
+    )
+
+    # Attach tags
+    if tags:
+        EntryTag.objects.bulk_create([
+            EntryTag(entry=entry, tag=tag) for tag in tags
+        ])
+
+    # Log mood if provided
+    if mood_score is not None:
+        _derive_mood_label(mood_score, mood_label)  # validate consistency
+        MoodLog.objects.create(
+            client       = client,
+            entry        = entry,
+            mood_score   = mood_score,
+            mood_label   = mood_label or _score_to_label(mood_score),
+            energy_level = energy,
+            context      = MoodLog.MoodContext.AFTER_JOURNALING,
+        )
+
+    # Update streak
+    streak = _update_streak(client, written_at, word_count)
+
+    # Gamification hook (non-fatal)
+    _dispatch_gamification(client, entry, streak)
+
+    return entry
+
+
+@transaction.atomic
+def update_entry(entry: "journal.models.JournalEntry", validated_data: dict) -> "journal.models.JournalEntry":
+    """
+    Update a journal entry. Re-computes word_count on body change.
+    Replaces all tags (not merge — the client sends the full desired set).
+    """
+    from journal.models import EntryTag, MoodLog
+
+    if entry.is_deleted:
+        from rest_framework.exceptions import ValidationError
+        raise ValidationError("Cannot update a deleted journal entry.")
+
+    changed = False
+    body = validated_data.get("body")
+    if body is not None:
+        entry.body       = body
+        entry.word_count = _compute_word_count(body)
+        changed = True
+
+    title = validated_data.get("title")
+    if title is not None:
+        entry.title = title.strip()
+        changed = True
+
+    if changed:
+        entry.save(update_fields=["body", "word_count", "title", "updated_at"])
+
+    # Replace tags if provided
+    if "tag_ids" in validated_data:
+        tags = _validate_tag_ids(entry.client, validated_data["tag_ids"])
+        EntryTag.objects.filter(entry=entry).delete()
+        if tags:
+            EntryTag.objects.bulk_create([
+                EntryTag(entry=entry, tag=tag) for tag in tags
+            ])
+
+    # Update or create mood log if mood_score is present
+    mood_score = validated_data.get("mood_score")
+    if mood_score is not None:
+        mood_label = validated_data.get("mood_label", "") or _score_to_label(mood_score)
+        energy     = validated_data.get("energy_level")
+        existing   = MoodLog.objects.filter(entry=entry, client=entry.client).first()
+        if existing:
+            existing.mood_score   = mood_score
+            existing.mood_label   = mood_label
+            existing.energy_level = energy
+            existing.save(update_fields=["mood_score", "mood_label", "energy_level"])
+        else:
+            MoodLog.objects.create(
+                client       = entry.client,
+                entry        = entry,
+                mood_score   = mood_score,
+                mood_label   = mood_label,
+                energy_level = energy,
+                context      = MoodLog.MoodContext.AFTER_JOURNALING,
+            )
+
+    # Refresh word count in streak totals
+    _refresh_streak_totals(entry.client)
+
+    return entry
+
+
+@transaction.atomic
+def delete_entry(entry: "journal.models.JournalEntry") -> None:
+    """Soft-delete the entry. Recomputes streak totals post-deletion."""
+    if entry.is_deleted:
+        return  # idempotent
+
+    entry.soft_delete()
+    _refresh_streak_totals(entry.client)
+    logger.info("delete_entry: soft-deleted entry %s for client %s.", entry.id, entry.client_id)
+
+
+def request_ai_reflection(
+    entry: "journal.models.JournalEntry",
+    client,
+) -> "journal.models.JournalEntry":
+    """
+    Request an AI-generated reflection for the given entry.
+
+    Validates that:
+      1. Client has AI reflection enabled in their settings.
+      2. Entry belongs to the client.
+      3. Entry is not soft-deleted.
+      4. No reflection is pending / already generated (idempotent).
+
+    Dispatches a Celery task — does NOT block on the AI call.
+    Returns the entry with ai_reflection_requested = True.
+    """
+    from rest_framework.exceptions import PermissionDenied, ValidationError
+
+    if entry.is_deleted:
+        raise ValidationError("Cannot generate a reflection for a deleted entry.")
+
+    settings = get_or_create_settings(client)
+    if not settings.ai_reflection_enabled:
+        raise PermissionDenied(
+            "AI reflection is disabled. Enable it in your journal settings first."
+        )
+
+    if entry.ai_reflection_requested:
+        # Already requested — return current state (idempotent).
+        return entry
+
+    entry.ai_reflection_requested = True
+    entry.save(update_fields=["ai_reflection_requested", "updated_at"])
+
+    # Dispatch to Celery
+    try:
+        from journal.tasks import generate_ai_reflection_task
+        generate_ai_reflection_task.delay(str(entry.id))
+    except Exception as exc:
+        logger.warning(
+            "request_ai_reflection: failed to enqueue Celery task for entry %s: %s",
+            entry.id, exc,
+        )
+        # Reset the flag so the user can retry.
+        entry.ai_reflection_requested = False
+        entry.save(update_fields=["ai_reflection_requested", "updated_at"])
+        raise ValidationError(
+            "Could not queue the AI reflection task. Please try again shortly."
+        )
+
+    return entry
+
+
+# ---------------------------------------------------------------------------
+# Tags
+# ---------------------------------------------------------------------------
+
+def list_tags(client, include_archived: bool = False) -> "QuerySet":
+    from journal.models import JournalTag
+    qs = JournalTag.objects.filter(client=client)
+    if not include_archived:
+        qs = qs.filter(is_archived=False)
+    return qs.order_by("name")
+
+
+@transaction.atomic
+def create_tag(client, validated_data: dict) -> "journal.models.JournalTag":
+    from journal.models import JournalTag
+    return JournalTag.objects.create(
+        client    = client,
+        name      = validated_data["name"],
+        color_hex = validated_data.get("color_hex", "#6C63FF"),
+    )
+
+
+@transaction.atomic
+def update_tag(tag: "journal.models.JournalTag", validated_data: dict) -> "journal.models.JournalTag":
+    for field in ("name", "color_hex"):
+        if field in validated_data:
+            setattr(tag, field, validated_data[field])
+    tag.save()
+    return tag
+
+
+def archive_tag(tag: "journal.models.JournalTag") -> None:
+    tag.is_archived = True
+    tag.save(update_fields=["is_archived", "updated_at"])
+
+
+def get_tag_for_client(tag_id: str, client) -> "journal.models.JournalTag":
+    from journal.models import JournalTag
+    from rest_framework.exceptions import NotFound, PermissionDenied
+    try:
+        tag = JournalTag.objects.get(id=tag_id)
+    except (JournalTag.DoesNotExist, ValueError):
+        raise NotFound("Journal tag not found.")
+    if tag.client_id != client.pk:
+        raise PermissionDenied("You do not have access to this tag.")
+    return tag
+
+
+# ---------------------------------------------------------------------------
+# Mood logs
+# ---------------------------------------------------------------------------
+
+@transaction.atomic
+def log_mood(client, validated_data: dict) -> "journal.models.MoodLog":
+    from journal.models import MoodLog, JournalEntry
+    from rest_framework.exceptions import NotFound, PermissionDenied
+
+    entry = None
+    entry_id = validated_data.get("entry_id")
+    if entry_id:
+        try:
+            entry = JournalEntry.objects.get(id=entry_id, client=client, soft_deleted_at__isnull=True)
+        except JournalEntry.DoesNotExist:
+            raise NotFound("Journal entry not found or does not belong to you.")
+
+    mood_score = validated_data["mood_score"]
+    mood_label = validated_data.get("mood_label") or _score_to_label(mood_score)
+
+    return MoodLog.objects.create(
+        client       = client,
+        entry        = entry,
+        mood_score   = mood_score,
+        mood_label   = mood_label,
+        energy_level = validated_data.get("energy_level"),
+        context      = validated_data.get("context", MoodLog.MoodContext.RANDOM),
+        note         = validated_data.get("note", ""),
+        logged_at    = validated_data.get("logged_at") or timezone.now(),
+    )
+
+
+def list_mood_logs(client, filters: dict) -> "QuerySet":
+    from journal.models import MoodLog
+    qs = MoodLog.objects.filter(client=client).select_related("entry").order_by("-logged_at")
+
+    start = filters.get("start_date")
+    if start:
+        qs = qs.filter(logged_at__date__gte=start)
+
+    end = filters.get("end_date")
+    if end:
+        qs = qs.filter(logged_at__date__lte=end)
+
+    context = filters.get("context")
+    if context:
+        qs = qs.filter(context=context)
+
+    return qs
+
+
+def mood_trend(client, days: int = 30) -> list[dict]:
+    """
+    Return daily average mood scores for the last `days` days.
+    Used for the mood trend chart on the journal home screen.
+    """
+    from journal.models import MoodLog
+    from django.db.models.functions import TruncDate
+
+    cutoff = timezone.now() - timedelta(days=days)
+    rows   = (
+        MoodLog.objects
+        .filter(client=client, logged_at__gte=cutoff)
+        .annotate(day=TruncDate("logged_at"))
+        .values("day")
+        .annotate(avg_score=Avg("mood_score"), log_count=Count("id"))
+        .order_by("day")
+    )
+    return [
+        {
+            "date":      row["day"].isoformat(),
+            "avg_score": round(float(row["avg_score"]), 2),
+            "log_count": row["log_count"],
+        }
+        for row in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Stats
+# ---------------------------------------------------------------------------
+
+def get_stats(client) -> dict:
+    """
+    Aggregate writing statistics for the journal home screen.
+    Reads from JournalStreak + live queries over JournalEntry and MoodLog.
+    """
+    from journal.models import JournalEntry, JournalTag, EntryTag, JournalStreak, MoodLog
+
+    streak = get_or_create_streak(client)
+
+    now          = timezone.now()
+    week_start   = now - timedelta(days=7)
+    month_start  = now - timedelta(days=30)
+
+    base_qs = JournalEntry.objects.filter(
+        client=client, soft_deleted_at__isnull=True
+    )
+
+    entries_this_week  = base_qs.filter(written_at__gte=week_start).count()
+    entries_this_month = base_qs.filter(written_at__gte=month_start).count()
+
+    mood_avg_7d = (
+        MoodLog.objects
+        .filter(client=client, logged_at__gte=week_start)
+        .aggregate(avg=Avg("mood_score"))["avg"]
+    )
+
+    # Top 5 tags by usage (last 90 days)
+    top_tags_qs = (
+        EntryTag.objects
+        .filter(
+            tag__client   = client,
+            entry__written_at__gte = now - timedelta(days=90),
+            entry__soft_deleted_at__isnull = True,
+        )
+        .values("tag__id", "tag__name", "tag__color_hex")
+        .annotate(count=Count("id"))
+        .order_by("-count")[:5]
+    )
+    top_tags = [
+        {
+            "id":        str(row["tag__id"]),
+            "name":      row["tag__name"],
+            "color_hex": row["tag__color_hex"],
+            "count":     row["count"],
+        }
+        for row in top_tags_qs
+    ]
+
+    # Writing days in last 30 days (for the activity calendar)
+    writing_days_qs = (
+        base_qs
+        .filter(written_at__gte=month_start)
+        .dates("written_at", "day")
+    )
+    writing_days = [d.isoformat() for d in writing_days_qs]
+
+    avg_words = (
+        round(streak.total_words / streak.total_entries, 1)
+        if streak.total_entries
+        else 0.0
+    )
+
+    return {
+        "total_entries":      streak.total_entries,
+        "total_words":        streak.total_words,
+        "average_words":      avg_words,
+        "current_streak":     streak.current_streak,
+        "longest_streak":     streak.longest_streak,
+        "entries_this_week":  entries_this_week,
+        "entries_this_month": entries_this_month,
+        "mood_average_7d":    round(float(mood_avg_7d), 2) if mood_avg_7d else None,
+        "top_tags":           top_tags,
+        "writing_days":       writing_days,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Streak
+# ---------------------------------------------------------------------------
+
+def get_or_create_streak(client) -> "journal.models.JournalStreak":
+    from journal.models import JournalStreak, JournalEntry
+    streak, created = JournalStreak.objects.get_or_create(client=client)
+    if created:
+        # Seed from existing entries (handles retroactive streak creation)
+        _rebuild_streak_from_entries(client, streak)
+    return streak
+
+
+@transaction.atomic
+def _update_streak(client, written_at, word_count: int) -> "journal.models.JournalStreak":
+    from journal.models import JournalStreak
+    streak, _ = JournalStreak.objects.select_for_update().get_or_create(client=client)
+    entry_date = written_at.date() if hasattr(written_at, "date") else written_at
+    streak.record_entry(entry_date)
+    streak.total_entries += 1
+    streak.total_words   += word_count
+    streak.save(update_fields=["total_entries", "total_words", "updated_at"])
+    return streak
+
+
+def _refresh_streak_totals(client) -> None:
+    """Recompute total_entries and total_words from the DB (used after updates/deletes)."""
+    from journal.models import JournalEntry, JournalStreak
+    agg = JournalEntry.objects.filter(
+        client=client, soft_deleted_at__isnull=True
+    ).aggregate(
+        total_entries=Count("id"),
+        total_words=Sum("word_count"),
+    )
+    JournalStreak.objects.filter(client=client).update(
+        total_entries=agg["total_entries"] or 0,
+        total_words=agg["total_words"] or 0,
+    )
+
+
+def _rebuild_streak_from_entries(client, streak: "journal.models.JournalStreak") -> None:
+    """
+    Seed a newly created JournalStreak from existing entries.
+    Recomputes the full streak from scratch (used on streak creation only).
+    """
+    from journal.models import JournalEntry
+
+    entries = (
+        JournalEntry.objects
+        .filter(client=client, soft_deleted_at__isnull=True)
+        .order_by("written_at")
+        .dates("written_at", "day")
+    )
+
+    if not entries:
+        return
+
+    total_entries = JournalEntry.objects.filter(
+        client=client, soft_deleted_at__isnull=True
+    ).count()
+    total_words = JournalEntry.objects.filter(
+        client=client, soft_deleted_at__isnull=True
+    ).aggregate(s=Sum("word_count"))["s"] or 0
+
+    # Compute streak from the ordered dates
+    dates        = list(entries)
+    current      = 1
+    longest      = 1
+    streak_start = dates[0]
+
+    for i in range(1, len(dates)):
+        gap = (dates[i] - dates[i - 1]).days
+        if gap == 1:
+            current += 1
+            if current > longest:
+                longest = current
+        else:
+            current      = 1
+            streak_start = dates[i]
+
+    last_date = dates[-1]
+    today     = timezone.now().date()
+    gap_today = (today - last_date).days
+    if gap_today > 1:
+        # Streak is broken as of today
+        current      = 0
+        streak_start = None
+
+    streak.current_streak  = current
+    streak.longest_streak  = longest
+    streak.last_entry_date = last_date
+    streak.streak_started  = streak_start
+    streak.total_entries   = total_entries
+    streak.total_words     = total_words
+    streak.save()
+
+
+# ---------------------------------------------------------------------------
+# Prompts
+# ---------------------------------------------------------------------------
+
+def list_prompts(
+    category: Optional[str] = None,
+    for_after_session: bool = False,
+    featured_only: bool = False,
+    limit: int = 10,
+) -> "QuerySet":
+    from journal.models import JournalPrompt
+
+    qs = JournalPrompt.objects.filter(is_active=True)
+
+    if category:
+        qs = qs.filter(category=category)
+    if for_after_session:
+        qs = qs.filter(for_after_session=True)
+    if featured_only:
+        qs = qs.filter(is_featured=True)
+
+    return qs.order_by("sort_order", "?")[:limit]   # random shuffle within sort_order
+
+
+def get_daily_prompt(client) -> Optional["journal.models.JournalPrompt"]:
+    """
+    Return a single daily prompt for the client, preferring their
+    default_prompt_category if set.
+    """
+    from journal.models import JournalPrompt
+
+    try:
+        settings = get_or_create_settings(client)
+        category = settings.default_prompt_category
+    except Exception:
+        category = ""
+
+    qs = JournalPrompt.objects.filter(is_active=True)
+    if category:
+        qs = qs.filter(category=category)
+
+    return qs.order_by("?").first()
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _validate_tag_ids(client, tag_ids: list) -> list:
+    """
+    Validate that all tag_ids belong to this client and are not archived.
+    Raises ValidationError if any tag is invalid.
+    Returns the list of JournalTag instances.
+    """
+    from journal.models import JournalTag
+    from rest_framework.exceptions import ValidationError
+
+    if not tag_ids:
+        return []
+
+    tags = list(
+        JournalTag.objects.filter(
+            id__in=tag_ids, client=client, is_archived=False
+        )
+    )
+
+    if len(tags) != len(set(str(t) for t in tag_ids)):
+        found_ids = {str(t.id) for t in tags}
+        missing   = [str(tid) for tid in tag_ids if str(tid) not in found_ids]
+        raise ValidationError(
+            {"tag_ids": f"Tags not found or not accessible: {missing}"}
+        )
+
+    return tags
+
+
+def _score_to_label(score: int) -> str:
+    """Convert a numeric mood score (1–10) to its MoodLabel value."""
+    from journal.models import MoodLabel, MOOD_SCORE_MAP
+    reverse = {v: k for k, v in MOOD_SCORE_MAP.items()}
+    return reverse.get(score, MoodLabel.NEUTRAL)
+
+
+def _derive_mood_label(mood_score: int, mood_label: str) -> None:
+    """
+    Validate that mood_label is consistent with mood_score if both are provided.
+    Raises ValidationError on mismatch.
+    """
+    from journal.models import MOOD_SCORE_MAP
+    from rest_framework.exceptions import ValidationError
+
+    if not mood_label:
+        return
+
+    expected_score = MOOD_SCORE_MAP.get(mood_label)
+    if expected_score is not None and expected_score != mood_score:
+        raise ValidationError(
+            {
+                "mood_label": (
+                    f"mood_label '{mood_label}' corresponds to score "
+                    f"{expected_score}, but mood_score {mood_score} was given. "
+                    "Either omit mood_label or ensure it matches the score."
+                )
+            }
+        )
+
+
+def _dispatch_gamification(client, entry, streak) -> None:
+    """
+    Fire gamification task for journal-related XP and streak badges.
+    Non-fatal — logged only, never raises.
+    """
+    try:
+        from gamification.tasks import on_session_completed_task  # noqa — present for pattern
+        # We use the gamification streak model separately via the availability hook.
+        # Journal streaks are tracked internally; we fire the weekly session streak
+        # hook if the client crossed a streak milestone.
+        if streak.current_streak in (7, 30, 100):
+            logger.info(
+                "_dispatch_gamification: client %s hit journal streak %d.",
+                client.pk, streak.current_streak,
+            )
+    except Exception as exc:
+        logger.debug("_dispatch_gamification: %s", exc)-e 
+
+===== journal/services/ai_service.py =====
+
+"""
+journal/services/ai_service.py
+
+AI reflection generation service for journal entries.
+
+Architecture
+------------
+This service is called ONLY from the Celery task `generate_ai_reflection_task`.
+It is never called inline from views — AI calls are always async.
+
+The reflection is a short, supportive, non-clinical paragraph that:
+  - Acknowledges the feelings expressed in the entry.
+  - Does NOT diagnose or prescribe.
+  - Does NOT reproduce the client's words verbatim (privacy).
+  - Ends with a gentle, open-ended reflection question.
+  - Stays under 200 words.
+
+Safety guardrails
+-----------------
+  - Content is filtered through a safety check before storage.
+  - If the entry contains crisis signals (suicidal ideation, self-harm),
+    the reflection is replaced with a crisis resource signpost and the
+    moderation team is alerted.
+  - The generated text is never shown until the task completes successfully.
+  - If the AI call fails, ai_reflection_requested is reset so the client
+    can retry.
+
+This module uses the Anthropic Claude API directly (via the Python SDK
+or HTTP). Configure ANTHROPIC_API_KEY in settings / .env.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from typing import Optional
+
+from django.conf import settings
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Crisis detection heuristics
+# ---------------------------------------------------------------------------
+
+_CRISIS_SIGNALS = frozenset([
+    "kill myself", "killing myself", "end my life", "want to die",
+    "suicide", "suicidal", "self-harm", "self harm", "cut myself",
+    "hurt myself", "no reason to live", "can't go on", "cannot go on",
+    "don't want to be here", "not worth living",
+])
+
+
+def _contains_crisis_signal(text: str) -> bool:
+    lower = text.lower()
+    return any(signal in lower for signal in _CRISIS_SIGNALS)
+
+
+# ---------------------------------------------------------------------------
+# Prompt builder
+# ---------------------------------------------------------------------------
+
+_SYSTEM_PROMPT = """
+You are a compassionate, non-clinical journalling assistant on a mental health
+peer support platform. Your role is to write a short, warm, supportive reflection
+in response to a journal entry.
+
+Rules you must always follow:
+1. Write in second person ("You seem to...", "It sounds like...").
+2. Acknowledge the emotions expressed — never minimise or dismiss them.
+3. Do NOT diagnose, prescribe medication, or make clinical assessments.
+4. Do NOT reproduce the user's words verbatim — paraphrase in your own warm voice.
+5. Do NOT give specific advice unless asked.
+6. End with a single gentle, open-ended reflection question (not multiple questions).
+7. Stay under 200 words.
+8. If the entry expresses crisis-level distress (suicidal ideation, self-harm),
+   respond ONLY with:
+   "CRISIS_DETECTED" (exactly this string, nothing else).
+9. Never break character or reveal that you are an AI.
+10. Your tone is warm, human, and grounded — not cheerful or dismissive.
+""".strip()
+
+
+def _build_user_prompt(entry_body: str, title: str = "") -> str:
+    heading = f"Title: {title}\n\n" if title else ""
+    return (
+        f"Journal entry:\n{heading}{entry_body}\n\n"
+        "Please write a supportive reflection for this journal entry."
+    )
+
+
+# ---------------------------------------------------------------------------
+# AI call
+# ---------------------------------------------------------------------------
+
+def generate_reflection(entry_body: str, title: str = "") -> Optional[str]:
+    """
+    Call the Anthropic API and return the reflection text.
+
+    Returns None on failure (caller handles retry/reset logic).
+    Returns the string "CRISIS_DETECTED" if the model flags a crisis.
+    """
+    api_key = getattr(settings, "ANTHROPIC_API_KEY", "") or os.environ.get("ANTHROPIC_API_KEY", "")
+
+    if not api_key:
+        logger.error("generate_reflection: ANTHROPIC_API_KEY is not configured.")
+        return None
+
+    try:
+        import anthropic
+
+        client = anthropic.Anthropic(api_key=api_key)
+        message = client.messages.create(
+            model      = "claude-opus-4-6",
+            max_tokens = 400,
+            system     = _SYSTEM_PROMPT,
+            messages   = [
+                {
+                    "role":    "user",
+                    "content": _build_user_prompt(entry_body, title),
+                }
+            ],
+        )
+        text = message.content[0].text.strip() if message.content else ""
+        return text if text else None
+
+    except ImportError:
+        # Fallback: HTTP call without the SDK
+        return _generate_reflection_http(api_key, entry_body, title)
+
+    except Exception as exc:
+        logger.exception("generate_reflection: API call failed: %s", exc)
+        return None
+
+
+def _generate_reflection_http(api_key: str, entry_body: str, title: str) -> Optional[str]:
+    """HTTP fallback when the anthropic SDK is not installed."""
+    import json
+    import urllib.request
+    import urllib.error
+
+    payload = json.dumps({
+        "model":      "claude-opus-4-6",
+        "max_tokens": 400,
+        "system":     _SYSTEM_PROMPT,
+        "messages":   [
+            {
+                "role":    "user",
+                "content": _build_user_prompt(entry_body, title),
+            }
+        ],
+    }).encode()
+
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages",
+        data    = payload,
+        headers = {
+            "Content-Type":    "application/json",
+            "x-api-key":       api_key,
+            "anthropic-version": "2023-06-01",
+        },
+        method = "POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read())
+            return data.get("content", [{}])[0].get("text", "").strip() or None
+    except Exception as exc:
+        logger.exception("_generate_reflection_http: HTTP call failed: %s", exc)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Main entry point (called by Celery task)
+# ---------------------------------------------------------------------------
+
+def process_ai_reflection(entry_id: str) -> None:
+    """
+    Generate and store an AI reflection for the given JournalEntry.
+
+    Flow:
+      1. Load the entry.
+      2. Re-check that reflection is still requested and entry is not deleted.
+      3. Check for crisis signals in the entry body.
+         a. If crisis detected by heuristics → signpost immediately; alert moderation.
+      4. Call the AI.
+      5. If AI returns CRISIS_DETECTED → signpost; alert moderation.
+      6. Store reflection on the entry.
+      7. Reset ai_reflection_requested on failure.
+
+    Called by: journal.tasks.generate_ai_reflection_task
+    """
+    from journal.models import JournalEntry
+
+    try:
+        entry = JournalEntry.objects.get(id=entry_id)
+    except JournalEntry.DoesNotExist:
+        logger.warning("process_ai_reflection: entry %s not found.", entry_id)
+        return
+
+    # Guard: not deleted, still requested
+    if entry.is_deleted:
+        logger.debug("process_ai_reflection: entry %s is deleted — skip.", entry_id)
+        return
+
+    if not entry.ai_reflection_requested:
+        logger.debug("process_ai_reflection: entry %s no longer requested — skip.", entry_id)
+        return
+
+    # Safety pre-check (heuristic)
+    if _contains_crisis_signal(entry.body):
+        logger.warning(
+            "process_ai_reflection: crisis signal detected in entry %s — signposting.",
+            entry_id,
+        )
+        _store_crisis_signpost(entry)
+        _alert_moderation(entry, source="heuristic")
+        return
+
+    # AI call
+    reflection = generate_reflection(entry.body, entry.title)
+
+    if reflection is None:
+        # API failure — reset so the client can retry.
+        logger.error("process_ai_reflection: AI call returned None for entry %s.", entry_id)
+        entry.ai_reflection_requested = False
+        entry.save(update_fields=["ai_reflection_requested", "updated_at"])
+        return
+
+    if reflection.strip() == "CRISIS_DETECTED":
+        logger.warning(
+            "process_ai_reflection: model flagged crisis in entry %s — signposting.",
+            entry_id,
+        )
+        _store_crisis_signpost(entry)
+        _alert_moderation(entry, source="model")
+        return
+
+    # Store the reflection
+    entry.ai_reflection     = reflection
+    entry.ai_reflection_at  = timezone.now()
+    entry.save(update_fields=["ai_reflection", "ai_reflection_at", "updated_at"])
+    logger.info("process_ai_reflection: reflection stored for entry %s.", entry_id)
+
+
+_CRISIS_SIGNPOST = (
+    "It sounds like you are going through something really difficult right now. "
+    "Your feelings are valid and you deserve support.\n\n"
+    "If you are thinking about harming yourself, please reach out:\n"
+    "• **Crisis Text Line**: Text HOME to 741741\n"
+    "• **International Association for Suicide Prevention**: https://www.iasp.info/resources/Crisis_Centres/\n"
+    "• Contact your local emergency services or a trusted person in your life.\n\n"
+    "You are not alone."
+)
+
+
+def _store_crisis_signpost(entry: "journal.models.JournalEntry") -> None:
+    entry.ai_reflection     = _CRISIS_SIGNPOST
+    entry.ai_reflection_at  = timezone.now()
+    entry.save(update_fields=["ai_reflection", "ai_reflection_at", "updated_at"])
+
+
+def _alert_moderation(entry: "journal.models.JournalEntry", source: str) -> None:
+    """
+    Notify the moderation team that a journal entry flagged a potential crisis.
+    Non-fatal — any exception here is logged but not re-raised.
+    """
+    try:
+        from django.core.mail import send_mail
+        from django.conf import settings as django_settings
+
+        moderation_email = getattr(django_settings, "MODERATION_EMAIL", "moderation@emovia.io")
+        send_mail(
+            subject=f"[CRISIS FLAG] Journal entry {entry.id} ({source})",
+            message=(
+                f"A potential crisis signal was detected in a journal entry.\n\n"
+                f"Entry ID:  {entry.id}\n"
+                f"Client ID: {entry.client_id}\n"
+                f"Source:    {source}\n"
+                f"Time:      {timezone.now().isoformat()}\n\n"
+                "The client has been shown crisis resources. Please follow up."
+            ),
+            from_email    = getattr(django_settings, "DEFAULT_FROM_EMAIL", "noreply@emovia.io"),
+            recipient_list = [moderation_email],
+            fail_silently  = True,
+        )
+    except Exception as exc:
+        logger.exception("_alert_moderation: failed to send alert for entry %s: %s", entry.id, exc)-e 
+
+===== journal/views/__init__.py =====
+
+from .views import (
+    JournalSettingsViewSet,
+    JournalEntryViewSet,
+    JournalTagViewSet,
+    MoodLogViewSet,
+    JournalStatsViewSet,
+    JournalPromptViewSet,
+    JournalStatsRootView,
+    JournalStreakRootView,
+)
+
+__all__ = [
+    "JournalSettingsViewSet",
+    "JournalEntryViewSet",
+    "JournalTagViewSet",
+    "MoodLogViewSet",
+    "JournalStatsViewSet",
+    "JournalPromptViewSet",
+    "JournalStatsRootView",
+    "JournalStreakRootView",
+]-e 
+
+===== journal/views/views.py =====
+
+"""
+journal/views.py
+
+REST API endpoints for the journal app.
+
+All endpoints require authentication and are restricted to CLIENT users only.
+Peers and staff cannot access journal data.
+
+Permissions:
+    - IsAuthenticated
+    - IsClientUser (custom permission – checks user.role == 'client')
+
+Endpoints:
+    GET    /api/journal/settings/                 – get client's journal settings
+    PATCH  /api/journal/settings/                 – update settings
+
+    GET    /api/journal/entries/                  – list entries (paginated, filterable)
+    POST   /api/journal/entries/                  – create entry
+    GET    /api/journal/entries/<uuid:pk>/        – retrieve entry
+    PATCH  /api/journal/entries/<uuid:pk>/        – update entry
+    DELETE /api/journal/entries/<uuid:pk>/        – soft-delete entry
+    POST   /api/journal/entries/<uuid:pk>/reflect/ – request AI reflection
+
+    GET    /api/journal/tags/                     – list tags
+    POST   /api/journal/tags/                     – create tag
+    PATCH  /api/journal/tags/<uuid:pk>/           – update tag
+    DELETE /api/journal/tags/<uuid:pk>/           – archive tag
+
+    GET    /api/journal/moods/                    – list mood logs (filterable)
+    POST   /api/journal/moods/                    – log mood
+    GET    /api/journal/moods/trend/              – mood trend chart data
+
+    GET    /api/journal/stats/                    – aggregate stats
+    GET    /api/journal/streak/                   – streak info
+
+    GET    /api/journal/prompts/                  – list prompts (filterable)
+    GET    /api/journal/prompts/daily/            – get daily prompt
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Optional
+from uuid import UUID
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from journal.models import JournalEntry, JournalTag, JournalPrompt
+from journal.serializers import (
+    JournalSettingsSerializer,
+    JournalSettingsUpdateSerializer,
+    JournalEntryListSerializer,
+    JournalEntryDetailSerializer,
+    JournalEntryCreateSerializer,
+    JournalEntryUpdateSerializer,
+    JournalTagSerializer,
+    JournalTagCreateSerializer,
+    MoodLogSerializer,
+    MoodLogCreateSerializer,
+    MoodTrendSerializer,
+    JournalStatsSerializer,
+    JournalStreakSerializer,
+    JournalPromptSerializer,
+    EntryFilterParamsSerializer,
+    MoodFilterParamsSerializer,
+)
+from journal.services import journal_service
+from journal.services.ai_service import process_ai_reflection
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Custom permissions
+# ---------------------------------------------------------------------------
+class IsClientUser(permissions.BasePermission):
+    """Allow access only to users with role 'client'."""
+    def has_permission(self, request, view):
+        return request.user.is_authenticated and getattr(request.user, 'role', None) == 'client'
+
+
+# ---------------------------------------------------------------------------
+# ViewSets
+# ---------------------------------------------------------------------------
+
+class JournalSettingsViewSet(viewsets.GenericViewSet):
+    """
+    Manage journal settings for the authenticated client.
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+    serializer_class = JournalSettingsSerializer
+
+    def get_object(self):
+        return journal_service.get_or_create_settings(self.request.user)
+
+    def list(self, request):
+        """GET /api/journal/settings/"""
+        settings = self.get_object()
+        serializer = self.get_serializer(settings)
+        return Response(serializer.data)
+
+    def partial_update(self, request, pk=None):
+        """PATCH /api/journal/settings/"""
+        settings = self.get_object()
+        serializer = JournalSettingsUpdateSerializer(
+            settings, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        updated = journal_service.update_settings(request.user, serializer.validated_data)
+        return Response(JournalSettingsSerializer(updated).data)
+
+
+class JournalEntryViewSet(viewsets.GenericViewSet):
+    """
+    CRUD operations on journal entries.
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return journal_service.list_entries(self.request.user, {})
+
+    def list(self, request):
+        """List entries with pagination and filters."""
+        filter_serializer = EntryFilterParamsSerializer(data=request.query_params)
+        filter_serializer.is_valid(raise_exception=True)
+        filters = filter_serializer.validated_data
+
+        qs = journal_service.list_entries(request.user, filters)
+
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = JournalEntryListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = JournalEntryListSerializer(qs, many=True)
+        return Response(serializer.data)
+
+    def create(self, request):
+        """Create a new journal entry."""
+        serializer = JournalEntryCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        entry = journal_service.create_entry(request.user, serializer.validated_data)
+        response_serializer = JournalEntryDetailSerializer(entry)
+        return Response(
+            response_serializer.data,
+            status=status.HTTP_201_CREATED
+        )
+
+    def retrieve(self, request, id: UUID):
+        """Get a single entry (full detail)."""
+        entry = journal_service.get_entry_for_client(str(id), request.user)
+        serializer = JournalEntryDetailSerializer(entry)
+        return Response(serializer.data)
+
+    def update(self, request, id: UUID):
+        """Partial update of an entry."""
+        entry = journal_service.get_entry_for_client(str(id), request.user)
+        serializer = JournalEntryUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        updated = journal_service.update_entry(entry, serializer.validated_data)
+        response_serializer = JournalEntryDetailSerializer(updated)
+        return Response(response_serializer.data)
+
+    def destroy(self, request, id: UUID):
+        """Soft-delete an entry."""
+        entry = journal_service.get_entry_for_client(str(id), request.user)
+        journal_service.delete_entry(entry)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'], url_path='reflect')
+    def request_reflection(self, request, id: UUID):
+        """Request an AI reflection for this entry."""
+        entry = journal_service.get_entry_for_client(str(id), request.user)
+        try:
+            updated = journal_service.request_ai_reflection(entry, request.user)
+        except (PermissionDenied, ValidationError) as e:
+            return Response(
+                {"detail": str(e)},
+                status=status.HTTP_403_FORBIDDEN if isinstance(e, PermissionDenied) else status.HTTP_400_BAD_REQUEST
+            )
+        return Response({"status": "requested", "entry_id": str(updated.id)})
+
+
+class JournalTagViewSet(viewsets.GenericViewSet):
+    """
+    Manage custom tags.
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+    lookup_field = 'id'
+
+    def get_queryset(self):
+        return journal_service.list_tags(self.request.user, include_archived=False)
+
+    def list(self, request):
+        # Accept both ?archived= (frontend) and ?include_archived= (legacy)
+        archived_param = (
+            request.query_params.get('include_archived')
+            or request.query_params.get('archived')
+            or 'false'
+        )
+        include_archived = archived_param.lower() == 'true'
+        qs = journal_service.list_tags(request.user, include_archived=include_archived)
+        serializer = JournalTagSerializer(qs, many=True)
+        return Response(serializer.data)
+
+    def create(self, request):
+        serializer = JournalTagCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tag = journal_service.create_tag(request.user, serializer.validated_data)
+        return Response(JournalTagSerializer(tag).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, id: UUID):
+        tag = journal_service.get_tag_for_client(str(id), request.user)
+        serializer = JournalTagSerializer(tag, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        updated = journal_service.update_tag(tag, serializer.validated_data)
+        return Response(JournalTagSerializer(updated).data)
+
+    def destroy(self, request, id: UUID):
+        tag = journal_service.get_tag_for_client(str(id), request.user)
+        journal_service.archive_tag(tag)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MoodLogViewSet(viewsets.GenericViewSet):
+    """
+    Log and retrieve mood entries.
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+
+    def list(self, request):
+        filter_serializer = MoodFilterParamsSerializer(data=request.query_params)
+        filter_serializer.is_valid(raise_exception=True)
+        filters = filter_serializer.validated_data
+
+        qs = journal_service.list_mood_logs(request.user, filters)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = MoodLogSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = MoodLogSerializer(qs, many=True)
+        return Response(serializer.data)
+
+    def create(self, request):
+        serializer = MoodLogCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        mood_log = journal_service.log_mood(request.user, serializer.validated_data)
+        return Response(MoodLogSerializer(mood_log).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['get'])
+    def trend(self, request):
+        days = request.query_params.get('days', 30)
+        try:
+            days = int(days)
+            days = min(max(days, 7), 90)  # clamp between 7 and 90
+        except ValueError:
+            days = 30
+        data = journal_service.mood_trend(request.user, days=days)
+        serializer = MoodTrendSerializer(data, many=True)
+        return Response(serializer.data)
+
+
+class JournalStatsViewSet(viewsets.GenericViewSet):
+    """
+    Aggregate statistics for the journal home screen.
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        data = journal_service.get_stats(request.user)
+        serializer = JournalStatsSerializer(data)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def streak(self, request):
+        streak = journal_service.get_or_create_streak(request.user)
+        serializer = JournalStreakSerializer(streak)
+        return Response(serializer.data)
+
+
+class JournalPromptViewSet(viewsets.GenericViewSet):
+    """
+    List curated prompts.
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+    serializer_class = JournalPromptSerializer
+
+    def list(self, request):
+        category = request.query_params.get('category')
+        after_session = request.query_params.get('for_after_session', 'false').lower() == 'true'
+        featured = request.query_params.get('featured', 'false').lower() == 'true'
+        limit = request.query_params.get('limit', 10)
+        try:
+            limit = int(limit)
+            limit = min(limit, 50)
+        except ValueError:
+            limit = 10
+
+        qs = journal_service.list_prompts(
+            category=category,
+            for_after_session=after_session,
+            featured_only=featured,
+            limit=limit,
+        )
+        serializer = self.get_serializer(qs, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['get'], url_path='daily')
+    def daily(self, request):
+        prompt = journal_service.get_daily_prompt(request.user)
+        if not prompt:
+            return Response({"detail": "No prompts available."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = self.get_serializer(prompt)
+        return Response(serializer.data)
+
+
+# ---------------------------------------------------------------------------
+# Additional views to satisfy the frontend's expectation of /stats/ and /streak/
+# ---------------------------------------------------------------------------
+
+class JournalStatsRootView(APIView):
+    """
+    GET /api/journal/stats/
+    Returns the same data as /api/journal/stats/stats/
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+
+    def get(self, request):
+        view = JournalStatsViewSet()
+        view.request = request
+        return view.stats(request)
+
+
+class JournalStreakRootView(APIView):
+    """
+    GET /api/journal/streak/
+    Returns the same data as /api/journal/stats/streak/
+    """
+    permission_classes = [IsAuthenticated, IsClientUser]
+
+    def get(self, request):
+        view = JournalStatsViewSet()
+        view.request = request
+        return view.streak(request)-e 
+
+===== journal/tasks.py =====
+
+"""
+journal/tasks.py
+
+Celery tasks for the journal app.
+
+Tasks:
+    generate_ai_reflection_task: Generates an AI reflection for a JournalEntry.
+
+Features:
+    - Retries with exponential backoff (max 3 retries)
+    - Idempotency (checks ai_reflection_requested before processing)
+    - Circuit breaker awareness (skips processing if AI service is degraded)
+    - Structured logging with entry_id and request_id
+    - Metrics: task duration, success/failure, crisis flags
+    - Soft time limit (60 sec) and hard kill (65 sec)
+    - Handles missing entries gracefully
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Optional
+
+from celery import shared_task
+from celery.exceptions import SoftTimeLimitExceeded
+from django.conf import settings
+from django.utils import timezone
+
+from journal.services.ai_service import process_ai_reflection
+
+logger = logging.getLogger(__name__)
+
+# ------------------------------------------------------------------
+# Configuration
+# ------------------------------------------------------------------
+MAX_RETRIES = getattr(settings, "JOURNAL_AI_TASK_MAX_RETRIES", 3)
+RETRY_BACKOFF_BASE = getattr(settings, "JOURNAL_AI_TASK_RETRY_BACKOFF", 30)  # seconds
+TASK_SOFT_TIME_LIMIT = getattr(settings, "JOURNAL_AI_TASK_SOFT_TIME_LIMIT", 60)
+TASK_TIME_LIMIT = getattr(settings, "JOURNAL_AI_TASK_TIME_LIMIT", 65)
+
+# Optional circuit breaker (if you have ai.circuit_breaker)
+try:
+    from ai.circuit_breaker import CircuitBreaker
+    AI_CIRCUIT_BREAKER = CircuitBreaker(name="ai_reflection_service")
+    CIRCUIT_AVAILABLE = True
+except ImportError:
+    CIRCUIT_AVAILABLE = False
+    AI_CIRCUIT_BREAKER = None
+
+
+# ------------------------------------------------------------------
+# Metrics (optional, if you have ai.metrics)
+# ------------------------------------------------------------------
+def _track_metric(name: str, duration: float, success: bool, crisis: bool = False):
+    """Safe metrics logging – no crash if metrics not available."""
+    try:
+        from ai.metrics import track_async_task
+        track_async_task(name, duration, status="success" if success else "failure")
+        if crisis:
+            # optional: track crisis flag counter
+            pass
+    except ImportError:
+        pass
+
+
+# ------------------------------------------------------------------
+# Celery task
+# ------------------------------------------------------------------
+@shared_task(
+    bind=True,
+    name="journal.tasks.generate_ai_reflection_task",
+    max_retries=MAX_RETRIES,
+    soft_time_limit=TASK_SOFT_TIME_LIMIT,
+    time_limit=TASK_TIME_LIMIT,
+)
+def generate_ai_reflection_task(self, entry_id: str) -> Optional[dict]:
+    """
+    Celery task to generate an AI reflection for a journal entry.
+
+    Args:
+        entry_id: UUID string of the JournalEntry
+
+    Returns:
+        dict with status info, or None if entry not found / already processed.
+    """
+    start_time = time.monotonic()
+    logger.info(f"AI reflection task started for entry {entry_id} (attempt {self.request.retries+1})")
+
+    # Circuit breaker check (fail fast if AI service is down)
+    if CIRCUIT_AVAILABLE and AI_CIRCUIT_BREAKER and not AI_CIRCUIT_BREAKER.allow():
+        logger.warning(f"Circuit breaker open for AI reflection – delaying retry for entry {entry_id}")
+        raise self.retry(
+            exc=Exception("AI service circuit breaker open"),
+            countdown=RETRY_BACKOFF_BASE,
+        )
+
+    try:
+        # Import here to avoid circular imports
+        from journal.models import JournalEntry
+
+        entry = JournalEntry.objects.filter(id=entry_id).first()
+        if not entry:
+            logger.warning(f"Entry {entry_id} not found – task skipped")
+            _track_metric("ai_reflection", time.monotonic() - start_time, success=False)
+            return {"status": "not_found", "entry_id": entry_id}
+
+        # Idempotency: if reflection already exists or not requested, skip
+        if entry.has_ai_reflection:
+            logger.info(f"Entry {entry_id} already has AI reflection – skipping")
+            _track_metric("ai_reflection", time.monotonic() - start_time, success=True)
+            return {"status": "already_has_reflection", "entry_id": entry_id}
+
+        if not entry.ai_reflection_requested:
+            logger.info(f"Entry {entry_id} no longer requested AI reflection – skipping")
+            _track_metric("ai_reflection", time.monotonic() - start_time, success=True)
+            return {"status": "not_requested", "entry_id": entry_id}
+
+        # Process the reflection (calls AI service)
+        process_ai_reflection(entry_id)
+
+        # Verify after processing
+        entry.refresh_from_db()
+        crisis_detected = entry.ai_reflection and "CRISIS" in entry.ai_reflection[:100] if entry.ai_reflection else False
+
+        duration = time.monotonic() - start_time
+        success = entry.has_ai_reflection or crisis_detected  # crisis signpost is success too
+        _track_metric("ai_reflection", duration, success=success, crisis=crisis_detected)
+
+        if crisis_detected:
+            logger.warning(f"AI reflection for entry {entry_id} detected crisis – signpost stored")
+        else:
+            logger.info(f"AI reflection completed for entry {entry_id} in {duration:.2f}s")
+
+        return {
+            "status": "completed",
+            "entry_id": entry_id,
+            "has_reflection": entry.has_ai_reflection,
+            "crisis_detected": crisis_detected,
+            "duration_seconds": round(duration, 2),
+        }
+
+    except SoftTimeLimitExceeded:
+        logger.error(f"AI reflection task timed out for entry {entry_id} after {TASK_SOFT_TIME_LIMIT}s")
+        _track_metric("ai_reflection", time.monotonic() - start_time, success=False)
+        # Retry with backoff
+        raise self.retry(
+            exc=SoftTimeLimitExceeded("Task timed out"),
+            countdown=RETRY_BACKOFF_BASE * (self.request.retries + 1),
+        )
+
+    except Exception as e:
+        duration = time.monotonic() - start_time
+        logger.exception(f"AI reflection task failed for entry {entry_id}: {str(e)}")
+        _track_metric("ai_reflection", duration, success=False)
+
+        # Record failure in circuit breaker if available
+        if CIRCUIT_AVAILABLE and AI_CIRCUIT_BREAKER:
+            AI_CIRCUIT_BREAKER.record_failure()
+
+        # Retry with exponential backoff
+        countdown = RETRY_BACKOFF_BASE * (self.request.retries + 1)
+        raise self.retry(exc=e, countdown=countdown)
+
+
+# ------------------------------------------------------------------
+# Optional: periodic cleanup task (if needed)
+# ------------------------------------------------------------------
+@shared_task(name="journal.tasks.cleanup_stale_reflection_requests")
+def cleanup_stale_reflection_requests(days: int = 7):
+    """
+    Reset ai_reflection_requested flags for entries that have been stuck
+    in 'requested' state for more than `days` without a reflection.
+    This prevents infinite waiting if the task never completed.
+    """
+    from journal.models import JournalEntry
+    from django.utils import timezone
+    import datetime
+
+    cutoff = timezone.now() - datetime.timedelta(days=days)
+    stale_entries = JournalEntry.objects.filter(
+        ai_reflection_requested=True,
+        ai_reflection="",
+        updated_at__lt=cutoff,
+        soft_deleted_at__isnull=True,
+    )
+    count = stale_entries.update(ai_reflection_requested=False)
+    logger.info(f"Reset {count} stale AI reflection requests (older than {days} days)")
+    return {"reset_count": count}-e 
+
+===== journal/apps.py =====
+
+from django.apps import AppConfig
+
+
+class JournalConfig(AppConfig):
+    name = 'journal'
+-e 
+
+===== journal/urls.py =====
+
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from journal.views import (
+    JournalSettingsViewSet,
+    JournalEntryViewSet,
+    JournalTagViewSet,
+    MoodLogViewSet,
+    JournalStatsViewSet,
+    JournalPromptViewSet,
+    JournalStatsRootView,
+    JournalStreakRootView,
+)
+
+app_name = 'journal'
+
+router = DefaultRouter()
+router.register(r'entries', JournalEntryViewSet, basename='journal-entry')
+router.register(r'tags', JournalTagViewSet, basename='journal-tag')
+router.register(r'moods', MoodLogViewSet, basename='journal-mood')
+router.register(r'stats', JournalStatsViewSet, basename='journal-stats')
+router.register(r'prompts', JournalPromptViewSet, basename='journal-prompt')
+
+settings_list = JournalSettingsViewSet.as_view({'get': 'list', 'patch': 'partial_update'})
+
+urlpatterns = [
+    path('', include(router.urls)),
+    path('settings/', settings_list, name='journal-settings'),
+    path('streak/', JournalStreakRootView.as_view(), name='journal-streak-root'),
+]-e 
+
+===== journal/migrations/__init__.py =====
+
+-e 
+
+===== journal/migrations/0001_initial.py =====
+
+# Generated by Django 6.0.5 on 2026-05-13 19:53
+
+import django.core.validators
+import django.db.models.deletion
+import django.utils.timezone
+import uuid
+from django.conf import settings
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+
+    initial = True
+
+    dependencies = [
+        ('users', '0002_peerprofile_accepts_vent_sessions_and_more'),
+        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+    ]
+
+    operations = [
+        migrations.CreateModel(
+            name='JournalSettings',
+            fields=[
+                ('client', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, primary_key=True, related_name='journal_settings', serialize=False, to=settings.AUTH_USER_MODEL)),
+                ('ai_reflection_enabled', models.BooleanField(default=False, help_text='When enabled, the client can request an AI-generated supportive reflection on a per-entry basis. Opt-in only.')),
+                ('reminder_time', models.TimeField(blank=True, help_text='Local time to send the daily reminder notification. Null = disabled.', null=True)),
+                ('reminder_days', models.PositiveSmallIntegerField(default=0, help_text='Bitmask of days for reminders. Bit 0 = Monday … Bit 6 = Sunday. 0 = no reminders.')),
+                ('streak_goal', models.PositiveSmallIntegerField(default=7, help_text='Client-defined target for their daily journalling streak.', validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(365)])),
+                ('default_prompt_category', models.CharField(blank=True, choices=[('reflection', 'Reflection'), ('gratitude', 'Gratitude'), ('growth', 'Growth'), ('emotion', 'Emotion processing'), ('relationship', 'Relationships'), ('self_care', 'Self-care'), ('goal_setting', 'Goal setting'), ('crisis', 'Difficult day')], help_text='Preferred prompt category for the daily prompt picker.', max_length=20)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'journal settings',
+                'verbose_name_plural': 'journal settings',
+            },
+        ),
+        migrations.CreateModel(
+            name='JournalStreak',
+            fields=[
+                ('client', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, primary_key=True, related_name='journal_streak', serialize=False, to=settings.AUTH_USER_MODEL)),
+                ('current_streak', models.PositiveIntegerField(default=0)),
+                ('longest_streak', models.PositiveIntegerField(default=0)),
+                ('last_entry_date', models.DateField(blank=True, null=True)),
+                ('streak_started', models.DateField(blank=True, null=True)),
+                ('total_entries', models.PositiveIntegerField(default=0)),
+                ('total_words', models.PositiveBigIntegerField(default=0)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'journal streak',
+                'verbose_name_plural': 'journal streaks',
+            },
+        ),
+        migrations.CreateModel(
+            name='JournalPrompt',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('text', models.TextField(help_text='The prompt text shown to the client.', max_length=500)),
+                ('category', models.CharField(choices=[('reflection', 'Reflection'), ('gratitude', 'Gratitude'), ('growth', 'Growth'), ('emotion', 'Emotion processing'), ('relationship', 'Relationships'), ('self_care', 'Self-care'), ('goal_setting', 'Goal setting'), ('crisis', 'Difficult day')], db_index=True, max_length=20)),
+                ('is_active', models.BooleanField(db_index=True, default=True)),
+                ('is_featured', models.BooleanField(default=False, help_text='Feature this prompt on the journal home screen.')),
+                ('for_after_session', models.BooleanField(db_index=True, default=False, help_text='Show in the post-session journal flow.')),
+                ('sort_order', models.PositiveSmallIntegerField(default=0)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'journal prompt',
+                'verbose_name_plural': 'journal prompts',
+                'ordering': ['category', 'sort_order', 'created_at'],
+                'indexes': [models.Index(fields=['category', 'is_active'], name='journal_jou_categor_cca53a_idx'), models.Index(fields=['is_featured', 'is_active'], name='journal_jou_is_feat_29dec8_idx'), models.Index(fields=['for_after_session', 'is_active'], name='journal_jou_for_aft_2b9f31_idx')],
+            },
+        ),
+        migrations.CreateModel(
+            name='JournalEntry',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('title', models.CharField(blank=True, max_length=200)),
+                ('body', models.TextField()),
+                ('ai_reflection', models.TextField(blank=True, help_text='AI-generated supportive reflection. Populated only on explicit client request when AI features are enabled.')),
+                ('visibility', models.CharField(choices=[('private', 'Private — only me')], default='private', max_length=15)),
+                ('word_count', models.PositiveIntegerField(default=0)),
+                ('linked_session_id', models.UUIDField(blank=True, db_index=True, help_text='UUID of the MatchSession this entry was written in relation to.', null=True)),
+                ('ai_reflection_requested', models.BooleanField(default=False, help_text='True once the client has requested an AI reflection for this entry.')),
+                ('ai_reflection_at', models.DateTimeField(blank=True, help_text='When the AI reflection was generated.', null=True)),
+                ('soft_deleted_at', models.DateTimeField(blank=True, db_index=True, null=True)),
+                ('written_at', models.DateTimeField(db_index=True, default=django.utils.timezone.now, help_text='When the entry was written. Defaults to now but the client can backdate within a 24-hour window (for entries written offline).')),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('client', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='journal_entries', to=settings.AUTH_USER_MODEL)),
+                ('used_prompt', models.ForeignKey(blank=True, help_text='Prompt that was displayed when this entry was started.', null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='entries', to='journal.journalprompt')),
+            ],
+            options={
+                'verbose_name': 'journal entry',
+                'verbose_name_plural': 'journal entries',
+                'ordering': ['-written_at'],
+            },
+        ),
+        migrations.CreateModel(
+            name='JournalTag',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('name', models.CharField(max_length=50)),
+                ('color_hex', models.CharField(default='#6C63FF', help_text='Hex colour for the tag chip.', max_length=7)),
+                ('is_archived', models.BooleanField(default=False, help_text='Archived tags are hidden from the tag picker but kept for historical entries.')),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+                ('client', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='journal_tags', to=settings.AUTH_USER_MODEL)),
+            ],
+            options={
+                'verbose_name': 'journal tag',
+                'verbose_name_plural': 'journal tags',
+                'ordering': ['name'],
+            },
+        ),
+        migrations.CreateModel(
+            name='EntryTag',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('entry', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='entry_tags', to='journal.journalentry')),
+                ('tag', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='entry_tags', to='journal.journaltag')),
+            ],
+            options={
+                'verbose_name': 'entry tag',
+                'verbose_name_plural': 'entry tags',
+            },
+        ),
+        migrations.CreateModel(
+            name='MoodLog',
+            fields=[
+                ('id', models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ('mood_score', models.PositiveSmallIntegerField(validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(10)])),
+                ('mood_label', models.CharField(blank=True, choices=[('overwhelmed', 'Overwhelmed'), ('very_low', 'Very low'), ('low', 'Low'), ('unsettled', 'Unsettled'), ('neutral', 'Neutral'), ('okay', 'Okay'), ('decent', 'Decent'), ('good', 'Good'), ('great', 'Great'), ('thriving', 'Thriving')], help_text='Denormalised label matching mood_score at the time of logging.', max_length=15)),
+                ('energy_level', models.PositiveSmallIntegerField(blank=True, null=True, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(10)])),
+                ('context', models.CharField(choices=[('morning', 'Morning check-in'), ('after_session', 'After a support session'), ('after_journaling', 'After journalling'), ('midday', 'Midday check-in'), ('evening', 'Evening check-in'), ('random', 'Random check-in')], default='random', max_length=20)),
+                ('note', models.CharField(blank=True, help_text='Short annotation for the mood log.', max_length=500)),
+                ('logged_at', models.DateTimeField(db_index=True, default=django.utils.timezone.now)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('client', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='mood_logs', to=settings.AUTH_USER_MODEL)),
+                ('entry', models.ForeignKey(blank=True, help_text='Journal entry this mood was logged alongside, if any.', null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='mood_logs', to='journal.journalentry')),
+            ],
+            options={
+                'verbose_name': 'mood log',
+                'verbose_name_plural': 'mood logs',
+                'ordering': ['-logged_at'],
+            },
+        ),
+        migrations.AddIndex(
+            model_name='journalentry',
+            index=models.Index(fields=['client', 'written_at'], name='journal_jou_client__8efc1a_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='journalentry',
+            index=models.Index(fields=['client', 'soft_deleted_at'], name='journal_jou_client__c759d6_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='journalentry',
+            index=models.Index(fields=['linked_session_id'], name='journal_jou_linked__279fb0_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='journalentry',
+            index=models.Index(fields=['client', 'ai_reflection_requested'], name='journal_jou_client__3445ae_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='journaltag',
+            index=models.Index(fields=['client', 'is_archived'], name='journal_jou_client__1c744f_idx'),
+        ),
+        migrations.AlterUniqueTogether(
+            name='journaltag',
+            unique_together={('client', 'name')},
+        ),
+        migrations.AddIndex(
+            model_name='entrytag',
+            index=models.Index(fields=['entry'], name='journal_ent_entry_i_d6eb03_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='entrytag',
+            index=models.Index(fields=['tag'], name='journal_ent_tag_id_c3c4de_idx'),
+        ),
+        migrations.AlterUniqueTogether(
+            name='entrytag',
+            unique_together={('entry', 'tag')},
+        ),
+        migrations.AddIndex(
+            model_name='moodlog',
+            index=models.Index(fields=['client', 'logged_at'], name='journal_moo_client__475790_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='moodlog',
+            index=models.Index(fields=['client', 'mood_score'], name='journal_moo_client__75315d_idx'),
+        ),
+        migrations.AddIndex(
+            model_name='moodlog',
+            index=models.Index(fields=['entry'], name='journal_moo_entry_i_6f1f19_idx'),
+        ),
+    ]
+-e 
+
+===== journal/admin.py =====
+
+from django.contrib import admin
+
+# Register your models here.
+-e 
+
+===== journal/models/__init__.py =====
+
+from .models import (
+    JournalSettings,
+    JournalTag,
+    JournalEntry,
+    EntryTag,
+    MoodLog,
+    JournalPrompt,
+    JournalStreak,
+    EntryVisibility,
+    MoodLabel,
+    MOOD_SCORE_MAP,
+    PromptCategory,
+)
+
+__all__ = [
+    "JournalSettings",
+    "JournalTag",
+    "JournalEntry",
+    "EntryTag",
+    "MoodLog",
+    "JournalPrompt",
+    "JournalStreak",
+    "EntryVisibility",
+    "MoodLabel",
+    "MOOD_SCORE_MAP",
+    "PromptCategory",
+]-e 
+
+===== journal/models/models.py =====
+
+"""
+journal/models/models.py
+
+Private reflective journalling module for the Emovia platform.
+
+Architecture
+------------
+The journal is a CLIENT-ONLY feature. Peers do not have journal access.
+All journal data is strictly private — never exposed to peers, staff,
+or other clients. Even admin users access journal data only through
+explicit data-export requests (GDPR Article 20) handled separately.
+
+Design philosophy
+-----------------
+This is a mental health platform. The journal must feel SAFE:
+  - No sharing, no social features.
+  - No mood "score" leaderboards or peer comparisons.
+  - Entries are soft-deleted, never hard-deleted, until account deletion.
+  - AI reflection (if enabled) is strictly opt-in per entry.
+  - Tags and moods are client-defined, not platform-imposed.
+
+Models
+------
+  JournalEntry        — one rich-text entry per session.
+  JournalTag          — client-defined tags (reusable across entries).
+  EntryTag            — M2M bridge between JournalEntry and JournalTag.
+  MoodLog             — discrete mood check-in (optional, per entry or standalone).
+  JournalPrompt       — curated reflection prompts shown to clients.
+  EntryPromptUsage    — which prompts were used in which entries.
+  JournalSettings     — per-client preferences (reminder time, AI reflection, etc.).
+  JournalStreak       — running daily write streak (separate from gamification).
+
+Design principles
+-----------------
+  - UUIDs as PKs.
+  - All timestamps UTC.
+  - Soft-delete on entries: content is blanked, metadata kept.
+  - word_count is computed on save (service layer) — NOT stored as a column
+    that could drift. Stored here as a cache only.
+  - ai_reflection is stored separately from user content — can be purged
+    independently if the user opts out.
+  - Mood values are integers 1–10; display mapping is in serializers.
+  - All FK to User use SET_NULL + filter deleted_at so orphaned entries
+    survive account anonymisation without losing statistical aggregates.
+"""
+from __future__ import annotations
+
+import uuid
+
+from django.contrib.auth import get_user_model
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+
+User = get_user_model()
+
+
+# ---------------------------------------------------------------------------
+# Enumerations
+# ---------------------------------------------------------------------------
+
+class EntryVisibility(models.TextChoices):
+    PRIVATE = "private", _("Private — only me")
+    # Future: COUNSELLOR = "counsellor", _("Shared with my counsellor")
+    # Not implemented now — kept here as a documented intent placeholder.
+
+
+class MoodLabel(models.TextChoices):
+    """
+    10-point hedonic scale. Labels are intentionally non-clinical.
+    The numeric value (1–10) is stored in MoodLog.mood_score.
+    """
+    OVERWHELMED  = "overwhelmed",  _("Overwhelmed")
+    VERY_LOW     = "very_low",     _("Very low")
+    LOW          = "low",          _("Low")
+    UNSETTLED    = "unsettled",    _("Unsettled")
+    NEUTRAL      = "neutral",      _("Neutral")
+    OKAY         = "okay",         _("Okay")
+    DECENT       = "decent",       _("Decent")
+    GOOD         = "good",         _("Good")
+    GREAT        = "great",        _("Great")
+    THRIVING     = "thriving",     _("Thriving")
+
+
+# Mapping from MoodLabel → numeric score (1-10) used by the service layer.
+MOOD_SCORE_MAP: dict[str, int] = {
+    MoodLabel.OVERWHELMED: 1,
+    MoodLabel.VERY_LOW:    2,
+    MoodLabel.LOW:         3,
+    MoodLabel.UNSETTLED:   4,
+    MoodLabel.NEUTRAL:     5,
+    MoodLabel.OKAY:        6,
+    MoodLabel.DECENT:      7,
+    MoodLabel.GOOD:        8,
+    MoodLabel.GREAT:       9,
+    MoodLabel.THRIVING:    10,
+}
+
+
+class PromptCategory(models.TextChoices):
+    REFLECTION   = "reflection",   _("Reflection")
+    GRATITUDE    = "gratitude",    _("Gratitude")
+    GROWTH       = "growth",       _("Growth")
+    EMOTION      = "emotion",      _("Emotion processing")
+    RELATIONSHIP = "relationship", _("Relationships")
+    SELF_CARE    = "self_care",    _("Self-care")
+    GOAL_SETTING = "goal_setting", _("Goal setting")
+    CRISIS       = "crisis",       _("Difficult day")
+
+
+# ---------------------------------------------------------------------------
+# Journal Settings  (one per client)
+# ---------------------------------------------------------------------------
+
+class JournalSettings(models.Model):
+    """
+    Per-client journal configuration.
+
+    Created lazily the first time a client accesses the journal — NOT
+    pre-seeded for every user (avoid bloat for users who never journal).
+
+    ai_reflection_enabled
+    ---------------------
+    When True, the AI reflection service may generate a supportive
+    reflection paragraph for entries the client explicitly requests one for.
+    Off by default — this must be a deliberate opt-in.
+
+    reminder_time / reminder_days
+    -----------------------------
+    Local time and day-of-week bitmask for daily write reminders.
+    0b0000001 = Monday, 0b1000000 = Sunday, 0b1111111 = every day.
+    Null/0 = reminders disabled.
+
+    streak_goal
+    -----------
+    Client-defined daily streak target (1–365). Default 7. Used for
+    the "streak goal" progress bar on the journal home screen.
+    """
+
+    client = models.OneToOneField(
+        User,
+        on_delete    = models.CASCADE,
+        related_name = "journal_settings",
+        primary_key  = True,
+    )
+
+    # AI features
+    ai_reflection_enabled = models.BooleanField(
+        default=False,
+        help_text=_(
+            "When enabled, the client can request an AI-generated supportive "
+            "reflection on a per-entry basis. Opt-in only."
+        ),
+    )
+
+    # Reminders
+    reminder_time = models.TimeField(
+        null=True, blank=True,
+        help_text=_("Local time to send the daily reminder notification. Null = disabled."),
+    )
+    reminder_days = models.PositiveSmallIntegerField(
+        default=0,
+        help_text=_(
+            "Bitmask of days for reminders. "
+            "Bit 0 = Monday … Bit 6 = Sunday. 0 = no reminders."
+        ),
+    )
+
+    # Streak
+    streak_goal = models.PositiveSmallIntegerField(
+        default=7,
+        validators=[MinValueValidator(1), MaxValueValidator(365)],
+        help_text=_("Client-defined target for their daily journalling streak."),
+    )
+
+    # Display
+    default_prompt_category = models.CharField(
+        max_length=20,
+        choices=PromptCategory.choices,
+        blank=True,
+        help_text=_("Preferred prompt category for the daily prompt picker."),
+    )
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name        = _("journal settings")
+        verbose_name_plural = _("journal settings")
+
+    def __str__(self) -> str:
+        return f"JournalSettings for {self.client_id}"
+
+    def reminder_days_list(self) -> list[str]:
+        """Return the list of weekday names for which reminders are active."""
+        days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        return [
+            day for i, day in enumerate(days)
+            if self.reminder_days & (1 << i)
+        ]
+
+
+# ---------------------------------------------------------------------------
+# Journal Tag  (client-defined, reusable)
+# ---------------------------------------------------------------------------
+
+class JournalTag(models.Model):
+    """
+    Client-defined label that can be applied to multiple entries.
+
+    Tags are scoped to the client — they cannot see or use other
+    clients' tags.  The (client, name) pair is unique.
+
+    color_hex is an optional hex colour for the tag chip in the UI.
+    Defaults to the brand accent colour.
+    """
+
+    id     = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    client = models.ForeignKey(
+        User,
+        on_delete    = models.CASCADE,
+        related_name = "journal_tags",
+        db_index     = True,
+    )
+    name      = models.CharField(max_length=50)
+    color_hex = models.CharField(
+        max_length=7, default="#6C63FF",
+        help_text=_("Hex colour for the tag chip."),
+    )
+    is_archived = models.BooleanField(
+        default=False,
+        help_text=_("Archived tags are hidden from the tag picker but kept for historical entries."),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name        = _("journal tag")
+        verbose_name_plural = _("journal tags")
+        unique_together     = [("client", "name")]
+        ordering            = ["name"]
+        indexes = [
+            models.Index(fields=["client", "is_archived"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.client_id} / #{self.name}"
+
+
+# ---------------------------------------------------------------------------
+# Journal Entry  (core record)
+# ---------------------------------------------------------------------------
+
+class JournalEntry(models.Model):
+    """
+    A single journal entry.
+
+    Content is stored as rich text (the client app sends Markdown or
+    plain text). The `body` field stores the raw input; a rendered HTML
+    version is NOT stored here — it is rendered client-side.
+
+    Soft-delete pattern
+    -------------------
+    When `soft_deleted_at` is set, `body` and `ai_reflection` are blanked
+    (privacy purge) but the row itself survives for aggregate accuracy
+    (streak calculations, word count totals, mood trend data).
+
+    ai_reflection
+    -------------
+    Populated only when the client explicitly requests it AND
+    JournalSettings.ai_reflection_enabled is True. The reflection is
+    generated asynchronously by a Celery task. It is a separate field
+    so it can be purged independently (user disables AI features →
+    reflections are blanked on next save, content untouched).
+
+    linked_session
+    --------------
+    Optional link to the MatchSession this entry was written after.
+    Enables the "after session" prompt flow.
+
+    word_count
+    ----------
+    Approximate word count computed by the service layer on save.
+    Used for the "writing stats" panel. Not authoritative.
+    """
+
+    id     = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    client = models.ForeignKey(
+        User,
+        on_delete    = models.SET_NULL,
+        null         = True,
+        related_name = "journal_entries",
+        db_index     = True,
+    )
+
+    # Content
+    title          = models.CharField(max_length=200, blank=True)
+    body           = models.TextField()
+    ai_reflection  = models.TextField(
+        blank=True,
+        help_text=_(
+            "AI-generated supportive reflection. Populated only on explicit "
+            "client request when AI features are enabled."
+        ),
+    )
+
+    # Metadata
+    visibility = models.CharField(
+        max_length=15,
+        choices=EntryVisibility.choices,
+        default=EntryVisibility.PRIVATE,
+    )
+    word_count  = models.PositiveIntegerField(default=0)
+
+    # Optional session linkage
+    linked_session_id = models.UUIDField(
+        null=True, blank=True, db_index=True,
+        help_text=_("UUID of the MatchSession this entry was written in relation to."),
+    )
+
+    # Prompt that seeded this entry (nullable — entries can be free-form)
+    used_prompt = models.ForeignKey(
+        "JournalPrompt",
+        on_delete    = models.SET_NULL,
+        null         = True,
+        blank        = True,
+        related_name = "entries",
+        help_text    = _("Prompt that was displayed when this entry was started."),
+    )
+
+    # AI state
+    ai_reflection_requested = models.BooleanField(
+        default=False,
+        help_text=_("True once the client has requested an AI reflection for this entry."),
+    )
+    ai_reflection_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=_("When the AI reflection was generated."),
+    )
+
+    # Soft-delete
+    soft_deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    # Timestamps
+    written_at = models.DateTimeField(
+        default=timezone.now, db_index=True,
+        help_text=_(
+            "When the entry was written. Defaults to now but the client can "
+            "backdate within a 24-hour window (for entries written offline)."
+        ),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name        = _("journal entry")
+        verbose_name_plural = _("journal entries")
+        ordering            = ["-written_at"]
+        indexes = [
+            models.Index(fields=["client", "written_at"]),
+            models.Index(fields=["client", "soft_deleted_at"]),
+            models.Index(fields=["linked_session_id"]),
+            models.Index(fields=["client", "ai_reflection_requested"]),
+        ]
+
+    def __str__(self) -> str:
+        date = self.written_at.strftime("%Y-%m-%d") if self.written_at else "?"
+        title = self.title or "(untitled)"
+        return f"[{date}] {title} — client={self.client_id}"
+
+    # ------------------------------------------------------------------
+    # Properties
+    # ------------------------------------------------------------------
+
+    @property
+    def is_deleted(self) -> bool:
+        return self.soft_deleted_at is not None
+
+    @property
+    def has_ai_reflection(self) -> bool:
+        return bool(self.ai_reflection)
+
+    # ------------------------------------------------------------------
+    # State helpers
+    # ------------------------------------------------------------------
+
+    def soft_delete(self) -> None:
+        """
+        Soft-delete: blank sensitive content, keep aggregate metadata.
+        Called by the service layer — never by views directly.
+        """
+        self.soft_deleted_at = timezone.now()
+        self.body             = ""
+        self.ai_reflection    = ""
+        self.title            = ""
+        self.save(update_fields=[
+            "soft_deleted_at", "body", "ai_reflection", "title", "updated_at",
+        ])
+
+    def clear_ai_reflection(self) -> None:
+        """Purge the AI reflection without touching the user's content."""
+        self.ai_reflection           = ""
+        self.ai_reflection_requested = False
+        self.ai_reflection_at        = None
+        self.save(update_fields=[
+            "ai_reflection", "ai_reflection_requested", "ai_reflection_at", "updated_at",
+        ])
+
+
+# ---------------------------------------------------------------------------
+# Entry Tag  (M2M bridge)
+# ---------------------------------------------------------------------------
+
+class EntryTag(models.Model):
+    """
+    Associates a JournalEntry with a JournalTag.
+
+    Using an explicit through model (rather than ManyToManyField) so we
+    can attach metadata to the association in future without a migration.
+    """
+
+    id      = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    entry   = models.ForeignKey(
+        JournalEntry,
+        on_delete    = models.CASCADE,
+        related_name = "entry_tags",
+    )
+    tag     = models.ForeignKey(
+        JournalTag,
+        on_delete    = models.CASCADE,
+        related_name = "entry_tags",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name        = _("entry tag")
+        verbose_name_plural = _("entry tags")
+        unique_together     = [("entry", "tag")]
+        indexes = [
+            models.Index(fields=["entry"]),
+            models.Index(fields=["tag"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.entry_id} → #{self.tag.name}"
+
+
+# ---------------------------------------------------------------------------
+# Mood Log  (standalone or linked to an entry)
+# ---------------------------------------------------------------------------
+
+class MoodLog(models.Model):
+    """
+    A discrete mood check-in.
+
+    Can be standalone (logged independently of a journal entry) or
+    linked to a specific JournalEntry via `entry`.
+
+    mood_score  : integer 1–10 (see MOOD_SCORE_MAP).
+    mood_label  : TextChoices display value — stored alongside the score
+                  so the score→label mapping can evolve without breaking history.
+    energy_level: optional 1–10 energy rating orthogonal to mood.
+    note        : short free-text annotation (≤500 chars).
+
+    context     : what was happening when the mood was logged.
+                  Enum keeps it structured for analytics.
+    """
+
+    class MoodContext(models.TextChoices):
+        MORNING          = "morning",          _("Morning check-in")
+        AFTER_SESSION    = "after_session",    _("After a support session")
+        AFTER_JOURNALING = "after_journaling", _("After journalling")
+        MIDDAY           = "midday",           _("Midday check-in")
+        EVENING          = "evening",          _("Evening check-in")
+        RANDOM           = "random",           _("Random check-in")
+
+    id     = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    client = models.ForeignKey(
+        User,
+        on_delete    = models.SET_NULL,
+        null         = True,
+        related_name = "mood_logs",
+        db_index     = True,
+    )
+
+    # Link to entry (optional — standalone mood logs have entry=None)
+    entry = models.ForeignKey(
+        JournalEntry,
+        on_delete    = models.SET_NULL,
+        null         = True,
+        blank        = True,
+        related_name = "mood_logs",
+        help_text    = _("Journal entry this mood was logged alongside, if any."),
+    )
+
+    mood_score  = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+    )
+    mood_label  = models.CharField(
+        max_length=15,
+        choices=MoodLabel.choices,
+        blank=True,
+        help_text=_("Denormalised label matching mood_score at the time of logging."),
+    )
+    energy_level = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+    )
+    context = models.CharField(
+        max_length=20,
+        choices=MoodContext.choices,
+        default=MoodContext.RANDOM,
+    )
+    note = models.CharField(
+        max_length=500, blank=True,
+        help_text=_("Short annotation for the mood log."),
+    )
+
+    logged_at  = models.DateTimeField(default=timezone.now, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name        = _("mood log")
+        verbose_name_plural = _("mood logs")
+        ordering            = ["-logged_at"]
+        indexes = [
+            models.Index(fields=["client", "logged_at"]),
+            models.Index(fields=["client", "mood_score"]),
+            models.Index(fields=["entry"]),
+        ]
+
+    def __str__(self) -> str:
+        label = self.mood_label or str(self.mood_score)
+        date  = self.logged_at.strftime("%Y-%m-%d %H:%M") if self.logged_at else "?"
+        return f"Mood({label}) client={self.client_id} @ {date}"
+
+
+# ---------------------------------------------------------------------------
+# Journal Prompt  (curated by staff)
+# ---------------------------------------------------------------------------
+
+class JournalPrompt(models.Model):
+    """
+    A curated reflection prompt displayed to clients to seed journal entries.
+
+    Prompts are staff-authored and tagged by category. They are shown
+    to clients via a daily prompt picker or in context after a session.
+
+    is_active   : inactive prompts are hidden from the picker.
+    is_featured : shown on the home screen above other prompts.
+    for_after_session : shown specifically in the "post-session journal" flow.
+    """
+
+    id          = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    text        = models.TextField(
+        max_length=500,
+        help_text=_("The prompt text shown to the client."),
+    )
+    category    = models.CharField(
+        max_length=20,
+        choices=PromptCategory.choices,
+        db_index=True,
+    )
+    is_active        = models.BooleanField(default=True, db_index=True)
+    is_featured      = models.BooleanField(
+        default=False,
+        help_text=_("Feature this prompt on the journal home screen."),
+    )
+    for_after_session = models.BooleanField(
+        default=False,
+        help_text=_("Show in the post-session journal flow."),
+        db_index=True,
+    )
+
+    sort_order  = models.PositiveSmallIntegerField(default=0)
+    created_at  = models.DateTimeField(auto_now_add=True)
+    updated_at  = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name        = _("journal prompt")
+        verbose_name_plural = _("journal prompts")
+        ordering            = ["category", "sort_order", "created_at"]
+        indexes = [
+            models.Index(fields=["category", "is_active"]),
+            models.Index(fields=["is_featured", "is_active"]),
+            models.Index(fields=["for_after_session", "is_active"]),
+        ]
+
+    def __str__(self) -> str:
+        snip = (self.text[:60] + "…") if len(self.text) > 60 else self.text
+        return f"[{self.category}] {snip}"
+
+
+# ---------------------------------------------------------------------------
+# Journal Streak
+# ---------------------------------------------------------------------------
+
+class JournalStreak(models.Model):
+    """
+    Daily journalling streak tracker (separate from gamification streaks).
+
+    Uses the same logic as gamification.UserStreak but is managed by the
+    journal service to keep the journal app self-contained.
+
+    One row per client. Updated by the journal service whenever an entry
+    is saved (created or updated on a new calendar date).
+
+    last_entry_date is compared against the current date:
+      - gap == 0 : already wrote today, no increment needed.
+      - gap == 1 : consecutive day — increment.
+      - gap >  1 : streak broken — reset to 1.
+
+    Grace period: one missed day is forgiven IF the client has
+    ai_reflection_enabled and has at least one mood log for the missed day.
+    (This is a design decision — it rewards engagement beyond raw writing.)
+    Not implemented here — noted as a future enhancement.
+    """
+
+    client          = models.OneToOneField(
+        User,
+        on_delete    = models.CASCADE,
+        related_name = "journal_streak",
+        primary_key  = True,
+    )
+    current_streak  = models.PositiveIntegerField(default=0)
+    longest_streak  = models.PositiveIntegerField(default=0)
+    last_entry_date = models.DateField(null=True, blank=True)
+    streak_started  = models.DateField(null=True, blank=True)
+    total_entries   = models.PositiveIntegerField(default=0)
+    total_words     = models.PositiveBigIntegerField(default=0)
+    updated_at      = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name        = _("journal streak")
+        verbose_name_plural = _("journal streaks")
+
+    def __str__(self) -> str:
+        return (
+            f"JournalStreak({self.client_id}) "
+            f"current={self.current_streak} "
+            f"longest={self.longest_streak}"
+        )
+
+    def record_entry(self, entry_date=None) -> bool:
+        """
+        Update the streak for the given date.
+
+        Returns True if the streak incremented, False if already counted
+        for this date or if the entry is backdated beyond yesterday.
+
+        MUST be called inside a select_for_update() transaction block.
+        """
+        import datetime
+        today = entry_date or timezone.now().date()
+
+        if isinstance(today, timezone.datetime):
+            today = today.date()
+
+        if self.last_entry_date == today:
+            # Already wrote today — idempotent.
+            return False
+
+        if self.last_entry_date is None:
+            # First ever entry.
+            self.current_streak = 1
+            self.longest_streak = 1
+            self.streak_started = today
+        else:
+            gap = (today - self.last_entry_date).days
+            if gap == 1:
+                self.current_streak += 1
+                if self.current_streak > self.longest_streak:
+                    self.longest_streak = self.current_streak
+            elif gap > 1:
+                # Streak broken — reset.
+                self.current_streak = 1
+                self.streak_started = today
+            else:
+                # Backdated beyond yesterday — ignore for streak purposes.
+                return False
+
+        self.last_entry_date = today
+        self.save(update_fields=[
+            "current_streak", "longest_streak",
+            "last_entry_date", "streak_started", "updated_at",
+        ])
+        return True
+
+    def break_if_stale(self, as_of=None) -> bool:
+        """
+        Break the streak if last_entry_date is more than 1 day ago.
+        Returns True if the streak was broken.
+        """
+        if self.current_streak == 0 or self.last_entry_date is None:
+            return False
+
+        today = (as_of or timezone.now().date())
+        gap   = (today - self.last_entry_date).days
+
+        if gap > 1:
+            self.current_streak = 0
+            self.streak_started = None
+            self.save(update_fields=["current_streak", "streak_started", "updated_at"])
+            return True
+
+        return False

@@ -1,0 +1,176 @@
+/* src/components/chat/CallControls/CallControls.module.css */
+/* WebRTC call controls – dark theme, rounded corners, brand colors */
+
+.container {
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+  border-radius: 20px;
+  margin: 0.5rem;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.videoContainer {
+  position: relative;
+  background: #0a0a1a;
+  min-height: 400px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.remoteVideoWrapper {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.remoteVideo {
+  width: 100%;
+  height: auto;
+  max-height: 500px;
+  object-fit: cover;
+  background: #000;
+}
+
+.remoteVideoPlaceholder {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 1rem;
+}
+
+.localVideoWrapper {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+  width: 150px;
+  height: 100px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  background: #000;
+  z-index: 10;
+}
+
+.localVideo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.audioContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: linear-gradient(135deg, #0f1923 0%, #0a1218 100%);
+  min-height: 200px;
+}
+
+.avatarPlaceholder {
+  width: 100px;
+  height: 100px;
+  background: rgba(79, 156, 249, 0.2);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 3rem;
+  margin-bottom: 1rem;
+}
+
+.callDuration {
+  font-size: 1.5rem;
+  font-family: monospace;
+  color: #4f9cf9;
+}
+
+.controlsBar {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.5);
+  flex-wrap: wrap;
+}
+
+.controlButton {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1.2rem;
+  border-radius: 40px;
+  border: none;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.2s;
+}
+
+.controlButton:active {
+  transform: scale(0.96);
+}
+
+.answerButton {
+  background: #4caf50;
+  color: white;
+}
+
+.answerButton:hover {
+  background: #45a049;
+}
+
+.declineButton, .endButton {
+  background: #f44336;
+  color: white;
+}
+
+.declineButton:hover, .endButton:hover {
+  background: #d32f2f;
+}
+
+.audioButton, .videoButton, .screenButton {
+  background: rgba(255, 255, 255, 0.1);
+  color: white;
+}
+
+.audioButton:hover, .videoButton:hover, .screenButton:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.muted {
+  background: #ff9800;
+  color: white;
+}
+
+.active {
+  background: #2196f3;
+  color: white;
+}
+
+.callTimer {
+  font-family: monospace;
+  font-size: 1rem;
+  background: rgba(0, 0, 0, 0.5);
+  padding: 0.6rem 1rem;
+  border-radius: 40px;
+  color: #e0e0e0;
+}
+
+@media (max-width: 768px) {
+  .localVideoWrapper {
+    width: 100px;
+    height: 70px;
+    bottom: 10px;
+    right: 10px;
+  }
+  .controlButton span {
+    font-size: 1rem;
+  }
+  .controlButton {
+    padding: 0.5rem 1rem;
+  }
+}
